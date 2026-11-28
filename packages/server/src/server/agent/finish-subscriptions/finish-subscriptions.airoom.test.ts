@@ -30,6 +30,8 @@ class Child implements HostObservation {
   handlers = new Set<Handler>();
   waiting: Array<(result: WaitForFinishResult) => void> = [];
   turns = 0;
+  /** Changed in place, the way a detach or a label patch of an idle child is: nothing publishes. */
+  labels: Record<string, string> = { "paseo.parent-agent-id": "parent" };
   constructor(
     public status: Status,
     public live = true,
@@ -44,7 +46,7 @@ class Child implements HostObservation {
         title: "Child",
         createdAt: "2026-01-01T00:00:00Z",
         updatedAt: "2026-01-01T00:00:00Z",
-        labels: { "paseo.parent-agent-id": "parent" },
+        labels: this.labels,
         lastStatus: this.status,
         // Prompted only by agents: every send projects to a tool call, never a user message.
         lastUserMessageAt: null,
@@ -67,13 +69,28 @@ class Child implements HostObservation {
     if (this.status !== "running") return this.result();
     return new Promise<WaitForFinishResult>((resolve) => this.waiting.push(resolve));
   }
-  async observe(_id: string, handler: Handler) {
+  /** The child as it stands, as the host reads it. */
+  async current() {
+    return this.snapshot();
+  }
+  /** The observer's error callback, as the host is given it. */
+  failObservation?: (error: unknown) => void;
+  /** While set, releasing an observation waits for it, with the observation's handler still live. */
+  releasing?: Promise<void>;
+  async observe(
+    _id: string,
+    handler: Handler,
+    _signal: AbortSignal,
+    onError: (error: unknown) => void,
+  ) {
+    this.failObservation = onError;
     this.handlers.add(handler);
     // As `internal/observation.ts`: a live child opens with a synthetic `turn_started` that
     // carries no turnId; a stored one publishes its stored payload.
     if (this.live) handler(this.snapshot(), { type: "turn_started", provider: "codex" }, this.last);
     else handler(this.snapshot(), undefined, this.last);
     return async () => {
+      await this.releasing;
       this.handlers.delete(handler);
     };
   }
@@ -994,4 +1011,149 @@ test("a Lead whose only watch waits on an idle Worker settles as finished", asyn
   await until(() => delivery.prompts.length === 2);
   expect(delivery.prompts[1]).toContain("Agent lead (lead) finished.");
   expect(delivery.prompts[1]).toContain("lead answer");
+});
+
+// The re-arm decides the record's gate before its write; a turn the kept read takes while that
+// write is in flight is consumed by then, and still opens the stored gate after it.
+test("a finish the kept read takes during the re-arm write is delivered once across a restart before its acknowledgement", async () => {
+  const release = deferred<void>();
+  let held = false;
+  const directory = await home();
+  const first = await daemon(
+    directory,
+    new Child("running"),
+    (store) => ({
+      ...store,
+      async put(record) {
+        // The re-arm after the follow-limit notice, the first record written waiting.
+        if (record.awaitingTurn && !held) {
+          held = true;
+          await release.promise;
+        }
+        return store.put(record);
+      },
+    }),
+    1,
+    50,
+  );
+  await followed(first, intent);
+  await until(() => first.delivery.prompts.length === 2);
+  expect(first.delivery.prompts[1]).toContain("is still working: background work");
+  first.delivery.ack(1);
+  await until(() => held);
+  first.state.work = [];
+  first.child.start();
+  first.child.finish("second answer");
+  // The kept read takes the finish while the write is held.
+  await pause(50);
+  release.resolve();
+  await until(() => first.delivery.prompts.length === 3);
+  expect(first.delivery.prompts[2]).toContain("second answer");
+  await storedOpen(directory);
+  // The crash, before that finish is acknowledged. Recovery reads the stored idle child.
+  const second = await daemon(directory, new Child("idle", false, "second answer"));
+  await until(() => second.delivery.prompts.length === 1);
+  expect(second.delivery.prompts[0]).toContain("Agent child (Child) finished.");
+  expect(second.delivery.prompts[0]).toContain("second answer");
+  second.delivery.ack(0);
+  await storedAwaiting(directory);
+  await sentinel(second, 2);
+  await pause(100);
+  expect(second.delivery.prompts).toHaveLength(2);
+});
+
+// A detach clears the parent label in an idle state update, which the local observer does not
+// publish; at the follow limit the watch reads the child as it stands.
+test.each([
+  { child: "an unmarked child", kept: {}, rearms: false },
+  {
+    child: "a child whose creator mark names the caller",
+    kept: { "airoom.creator-agent-id": "parent" },
+    rearms: true,
+  },
+])(
+  "$child detached while idle before the follow limit: the limit notice and the watch follow the caller's ownership as it stands",
+  async ({ kept, rearms }) => {
+    const d = await daemon(await home(), new Child("running"), undefined, 1, 50);
+    d.child.labels = { "paseo.parent-agent-id": "parent", ...kept };
+    await d.service.register(intent);
+    await until(() => d.child.handlers.size === 1);
+    d.state.work = ["background work"];
+    d.child.finish("interim answer");
+    d.child.labels = { ...kept };
+    await until(() => d.delivery.prompts.length === 1);
+    expect(d.delivery.prompts[0]).toContain("ended its turn but is still working");
+    d.delivery.ack(0);
+    await until(() => d.delivery.prompts.length === 2);
+    expect(d.delivery.prompts[1]).toContain(
+      rearms
+        ? "This is not its final reply. You will be notified when it finishes, errors, or needs permission."
+        : "This finish subscription has ended without a final reply.",
+    );
+    d.delivery.ack(1);
+    await expect
+      .poll(async () => stored(d.directory))
+      .toEqual(rearms ? [expect.objectContaining({ ...intent, awaitingTurn: true })] : []);
+    d.state.work = [];
+    d.child.start();
+    d.child.finish("after the detach");
+    if (rearms) {
+      await until(() => d.delivery.prompts.length === 3);
+      expect(d.delivery.prompts[2]).toContain("after the detach");
+    } else {
+      await pause(200);
+      expect(d.delivery.prompts).toHaveLength(2);
+    }
+  },
+);
+
+// A terminal carries the labels of its own moment. A child made the caller's own while idle, after
+// that terminal and before its decision, is the caller's when the decision is made.
+test("a finish of a child reparented to the caller while idle, before the finish is decided, re-arms", async () => {
+  const child = new Child("running");
+  child.labels = {};
+  const d = await daemon(await home(), child);
+  await d.service.register(intent);
+  await until(() => child.handlers.size === 1);
+  child.finish("first answer");
+  child.labels = { "paseo.parent-agent-id": "parent" };
+  await until(() => d.delivery.prompts.length === 1);
+  d.delivery.ack(0);
+  await storedAwaiting(d.directory);
+  await sentinel(d, 2);
+});
+
+// Ownership is read again when the caller has taken the notice: a detach while the notice waited
+// ends the watch, and the child's later finishes reach the former parent no more.
+test("an unmarked child detached while its finish notice awaits acknowledgement ends the watch", async () => {
+  const d = await daemon(await home(), new Child("running"));
+  await firstFinish(d);
+  d.child.labels = {};
+  d.delivery.ack(0);
+  await expect.poll(async () => stored(d.directory)).toEqual([]);
+  d.child.start();
+  d.child.finish("after the detach");
+  await pause(200);
+  expect(d.delivery.prompts).toHaveLength(1);
+});
+
+// An observation that fails is closed and opened again. A turn it still observes while it closes
+// is a turn the watch saw, so the finish the reopened observation reads for it is delivered.
+test("a turn observed while a failed observation closes opens the gate of the one opened after it", async () => {
+  const d = await rearmed();
+  const hold = deferred<void>();
+  d.child.releasing = hold.promise;
+  d.child.failObservation!(new Error("observer failed"));
+  // The failed read closes the observation, whose release is held with its handler still live.
+  await pause(50);
+  d.child.start();
+  d.child.finish("during the close");
+  d.child.releasing = undefined;
+  hold.resolve();
+  await until(() => d.delivery.prompts.length === 2);
+  expect(d.delivery.prompts[1]).toContain("Agent child (Child) finished.");
+  expect(d.delivery.prompts[1]).toContain("during the close");
+  d.delivery.ack(1);
+  await storedAwaiting(d.directory);
+  await sentinel(d, 3);
 });

@@ -120,6 +120,18 @@ export function createFinishObservation(input: {
           unsubscribe();
         };
       },
+      // AIROOM-PATCH(wakeup-each): the live agent, else its stored record, as it stands now. The
+      // observer above publishes no idle state, so a detach of an idle child reaches only this.
+      async current(agentId) {
+        const stored = await agentStorage.get(agentId);
+        const live = agentManager.getAgent(agentId);
+        if (live) return toAgentPayload(live, { title: stored?.title });
+        return stored
+          ? buildStoredAgentPayload(stored, [stored.provider], (provider, own) =>
+              agentManager.effectiveOptionsFor(provider, own),
+            )
+          : null;
+      },
     },
   });
   return {

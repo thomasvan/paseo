@@ -2,7 +2,12 @@
 import { expect, test } from "vitest";
 import type { WaitForFinishResult } from "@getpaseo/client/internal/daemon-client";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
-import type { HostObservation } from "../../host-operations/index.js";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import {
+  createHostObservationResolver,
+  type HostObservation,
+  type ToolHosts,
+} from "../../host-operations/index.js";
 import { buildStoredAgentPayload } from "../../agent-projections.js";
 import { openFinishObservation } from "./observation-stream.js";
 
@@ -21,13 +26,13 @@ class Host implements HostObservation {
     this.handler!(snapshot(status), event, lastMessage);
   }
 }
-function snapshot(status: Status) {
+function snapshot(status: Status, labels: Record<string, string> = {}) {
   return buildStoredAgentPayload(
     {
       id: "child",
       cwd: "/tmp",
       provider: "codex",
-      labels: {},
+      labels,
       lastStatus: status,
       createdAt: "2026-01-01",
       updatedAt: "2026-01-01",
@@ -149,6 +154,43 @@ test("a turn observed after the last returned terminal stays pending until its o
     host.emit("idle", { type: "turn_completed", provider: "codex" }, "second");
     await observation.next();
     expect(observation.turnPending!()).toBe(false);
+  } finally {
+    await observation.close();
+  }
+});
+
+// A remote host's stream re-fetches the child per stream event, and a detach of an idle child sends
+// none; the observation reads the child from its host as it stands.
+test("a remote child's state reads its labels as they stand on its host, after a detach while idle", async () => {
+  let labels: Record<string, string> = { "paseo.parent-agent-id": "parent" };
+  const client = {
+    observeTimeline: () => ({
+      subscribe: () => () => {},
+      ready: Promise.resolve(),
+      release: async () => {},
+    }),
+    fetchAgent: async () => ({ agent: snapshot("idle", labels) }),
+    waitForFinish: async () => ({
+      status: "idle",
+      final: snapshot("idle", labels),
+      lastMessage: null,
+      error: null,
+    }),
+  } as unknown as DaemonClient;
+  const hosts: ToolHosts = {
+    directory: async () =>
+      ({ hosts: [] }) as unknown as Awaited<ReturnType<ToolHosts["directory"]>>,
+    use: async (_serverId, action) => action(client),
+  };
+  const observation = await openFinishObservation(
+    createHostObservationResolver({ serverId: "origin", local: new Host(), hosts: () => hosts }),
+    { id: "watch", callerAgentId: "parent", childAgentId: "child", serverId: "remote" },
+    new AbortController().signal,
+  );
+  try {
+    expect((await observation.state!())?.labels).toEqual({ "paseo.parent-agent-id": "parent" });
+    labels = {};
+    expect((await observation.state!())?.labels).toEqual({});
   } finally {
     await observation.close();
   }

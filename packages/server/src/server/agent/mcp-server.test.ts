@@ -8401,6 +8401,15 @@ describe("finish notices for a child the caller created", () => {
     };
     const messages = createTestAgentMessages(deps);
     const records = new Map<string, FinishSubscription>();
+    const observation = createFinishObservation({
+      ...deps,
+      waitForResume: async () => {},
+      messages: () => messages,
+      serverId: "self",
+      hosts: () => {
+        throw new Error("No hosts");
+      },
+    });
     const subscriptions = createFinishSubscriptions({
       store: {
         list: async () => [...records.values()],
@@ -8415,15 +8424,7 @@ describe("finish notices for a child the caller created", () => {
       callerIsActive: async (id) => !(await storage.get(id))?.archivedAt,
       serverId: "self",
       logger,
-      ...createFinishObservation({
-        ...deps,
-        waitForResume: async () => {},
-        messages: () => messages,
-        serverId: "self",
-        hosts: () => {
-          throw new Error("No hosts");
-        },
-      }),
+      ...observation,
     });
     subscriptionServices.push(subscriptions);
     const tools = async (callerAgentId?: string) => {
@@ -8497,6 +8498,7 @@ describe("finish notices for a child the caller created", () => {
     return {
       a: a.id,
       peer,
+      observation,
       manager,
       storage,
       tools,
@@ -8533,6 +8535,33 @@ describe("finish notices for a child the caller created", () => {
       await f.quiet([f.a, b]);
       expect(f.notices(f.a, b)).toHaveLength(8);
       expect(f.notices(b, f.a)).toHaveLength(3);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("a finish observation reads a live idle child's ownership as it stands, after a detach", async () => {
+    const f = await fixture();
+    try {
+      const a = await f.tools(f.a);
+      const b = await a.create({ title: "Worker" });
+      await f.quiet([f.a, b]);
+      const controller = new AbortController();
+      const session = await f.observation.open(
+        { id: "watch", callerAgentId: f.a, childAgentId: b },
+        controller.signal,
+      );
+      try {
+        expect((await session.state!())?.labels).toMatchObject({ "paseo.parent-agent-id": f.a });
+        // The detach writes the labels and emits an idle state, which the observer does not publish.
+        await f.manager.detachAgent(b);
+        const labels = (await session.state!())?.labels;
+        expect(labels).not.toHaveProperty("paseo.parent-agent-id");
+        expect(labels).toMatchObject({ "airoom.creator-agent-id": f.a });
+      } finally {
+        controller.abort();
+        await session.close();
+      }
     } finally {
       await f.cleanup();
     }

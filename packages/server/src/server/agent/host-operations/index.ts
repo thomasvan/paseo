@@ -72,6 +72,11 @@ export interface HostObservation {
     signal: AbortSignal,
     onError: (error: unknown) => void,
   ): Promise<() => Promise<void>>;
+  /**
+   * AIROOM-PATCH(wakeup-each): the child as it stands now, read from its host rather than from a
+   * published state, which a label patch on an idle child never produces.
+   */
+  current?(agentId: string): Promise<AgentSnapshotPayload | null>;
 }
 export interface ToolHosts {
   directory(): Promise<HostDirectory>;
@@ -491,6 +496,8 @@ function remoteObservation(client: DaemonClient): HostObservation {
         })
         .finally(() => signal.removeEventListener("abort", close));
     },
+    // AIROOM-PATCH(wakeup-each)
+    current: async (agentId) => (await client.fetchAgent(agentId))?.agent ?? null,
   };
 }
 
@@ -535,6 +542,7 @@ export function createHostObservationResolver(input: {
                 }
                 return remote.observe(agentId, handler, lifetime, report).catch(fail);
               },
+              current: (agentId) => remote.current!(agentId), // AIROOM-PATCH(wakeup-each)
             });
           },
           signal,

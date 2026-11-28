@@ -145,24 +145,36 @@ assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
     the limit never runs on a watch that is only idle) and with `awaitingTurn: true` unless a turn
     was observed since the delivered terminal (a kept read, below, that took a terminal after a
     turn counts), then removal of the other captured ids, then a
-    fresh `createFollowing` over the re-armed record. The abort check stops a superseded or
+    fresh `createFollowing` over the re-armed record. The same check runs again once the write has
+    landed: a turn observed during the write, or a terminal after a turn that the kept read took
+    during it (which consumes the turn, so `turnPending` no longer shows it), opens the stored
+    gate through the gate-open write below. The abort check stops a superseded or
     cancelled watch's late write from bringing back a record that `accept` or `cancel` removed.
-    Whether a notice re-arms is decided before it is sent, so a limit notice whose watch re-arms
+    Whether a notice re-arms is decided before it is sent, and decided again once the caller has
+    taken it, before the write: a watch re-arms only if both read the child as the caller's. A
+    limit notice whose watch re-arms
     carries the interim sentence upstream's `message` notice sends ("This is not its final
     reply. You will be notified when it finishes, errors, or needs permission.") in place of
     "This finish subscription has ended", and one whose watch ends keeps upstream's text
     (`continues` in `internal/notification.ts`).
   - **The limit** reads the child, not the follow's snapshot: upstream's follow holds the last
     terminal it decided, which a watch recovered while following never saw, so at the limit
-    ownership and archive state come from the observation's latest state of the child
-    (`state()` in the buffer, fed by every snapshot the stream publishes and the initial wait;
-    it waits for the first one). And the observation read that the limit, or a recheck, wins
+    ownership and archive state come from the child as it stands (`state()`, below). And the
+    observation read that the limit, or a recheck, wins
     `following.next`'s race over stays the watch's next read (`reading` in `run`): a fresh read
     beside it would leave the old one to take the child's next terminal unseen once the watch
     re-arms, while the caller has not yet taken the limit notice. Upstream drops that read,
     which is harmless where the limit ends the watch.
-  - **Ownership** is read at each re-arm from the delivered terminal's labels (`owned`): the
-    child's parent label names the caller on this server (`parented`, the reading upstream's
+  - **Ownership** is read at each re-arm decision from the child as it stands (`owned` over
+    `childNow`): a terminal carries the labels of its own moment, and a detach, a reparent or a
+    label patch of an idle child publishes nothing the observation sees, because the local
+    observer passes no idle `agent_state` (upstream's filter in `internal/observation.ts`, kept).
+    The session's `state()` (`internal/observation-stream.ts`) asks the child's host first, an
+    optional `current` on `HostObservation`: the local host reads the live agent, else its stored
+    record (`internal/observation.ts`), and a remote host fetches the agent over the observation's
+    open route (`host-operations/index.ts`). A host that cannot answer leaves the latest state the
+    stream published (the buffer's `state()`, fed by every published snapshot and the initial
+    wait, which waits for the first one). The child's parent label names the caller on this server (`parented`, the reading upstream's
     `suppressed` does for a create subscription, and still the only one it does), or its creator
     mark does. A send's `accept` supersedes the create path's record with one that carries no
     `requireParentOwnership`, so a flag read at registration would turn a Lead's own Worker
@@ -185,7 +197,7 @@ assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
     `AgentManager` drops the mark's two keys from every label patch it applies (`writeLabels`,
     `writeStoredMetadata`, `unarchiveSnapshot`), so `update_agent`, a detach, a reparent through
     a parent-label edit, an import's unarchive and a send leave it as written. The mark lives in
-    the labels, not in a new stored field, because the watch reads ownership from the delivered
+    the labels, not in a new stored field, because the watch reads ownership from the child's
     snapshot and a remote child's labels already travel in it; a stored field would need a
     protocol field and the destination's support. A detach still ends a create subscription
     through upstream's `suppressed`; the creator's next send registers one that the mark keeps.
@@ -261,9 +273,14 @@ assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
   idle watch lingers until the child's next terminal or the next restart; a notice enqueued
   before a cancel is still delivered; a record an earlier build of this patch re-armed for a
   child the caller does not own delivers its next turn's terminal once more, then is removed;
-  an observation that fails before it reports any state of the child leaves the limit only the
-  follow's own snapshot, so a watch recovered while following that reaches the limit then is
-  one-shot.
+  an observation that fails before it reports any state of the child, on a host that cannot
+  answer `current` either, leaves the limit only the follow's own snapshot, so a watch recovered
+  while following that reaches the limit then is one-shot; a remote host that cannot answer
+  `current` leaves the decision the child's latest published labels, so a detach there while the
+  child is idle is seen only at its next stream event; a detach between the re-check after the
+  acknowledgement and the re-arm's write re-arms the watch, whose next terminal is then judged
+  unowned, delivered and ends it; a crash between the re-arm's write and the gate-open write
+  after it is the first gap above.
   A child created before the creator mark carries none, and no record says who created it, so
   it is owned only through its parent label: one created detached, or detached since, is
   one-shot, and its creator hears one finish per send until the child is created again. A
@@ -768,7 +785,7 @@ git grep -oh "AIROOM-PATCH([a-z-]*)" "$T" -- packages/ | sort | uniq -c | sort -
 F=packages/server/src/server/agent/finish-subscriptions
 for f in index.ts internal/observation-stream.ts internal/observation-buffer.ts internal/json-store.ts; do
   echo "== $f"
-  git cat-file -p "$T:$F/$f" | grep -nE 'AIROOM-PATCH\(wakeup-each\)|awaitingTurn|followingSince|followStore|turnObserved|turnPending|turn_started|terminals\.|workChanged|childArchived|watch\.awaiting|serialize\(|signal\.aborted\) return|owned\(|rearms\(|cancel'
+  git cat-file -p "$T:$F/$f" | grep -nE 'AIROOM-PATCH\(wakeup-each\)|awaitingTurn|followingSince|followStore|turnObserved|turnPending|turn_started|terminals\.|workChanged|childArchived|watch\.awaiting|serialize\(|signal\.aborted\) return|owned\(|rearms\(|childNow|current|cancel'
 done
 git cat-file -p "$T:packages/server/src/server/bootstrap.ts" | grep -nE 'childArchived|finishSubscriptions\.close|agentMessages\.close'
 ```
@@ -781,7 +798,8 @@ carries `awaitingTurn` beside upstream's `followingSince`; `run` starts the gate
 when every captured record awaits, drops a gated terminal of a child that is not archived
 unless the cycle follows, passes `following` a serialized, abort-checked store, re-arms on a
 delivered `finished`, limit notice or not-archived `was closed` of an `owned` child (parent
-label or creator mark) through `serialize` with an abort check first, clearing
+label or creator mark, read from the child as it stands through `state()`, before the notice and
+again once it is taken) through `serialize` with an abort check first, clearing
 `followingSince` and starting a fresh follow, and removes on every other outcome;
 `delegations` skips `watch.awaiting`;
 `create.ts` and the routed create write the creator mark and `agent-manager.ts`'s three label
@@ -792,7 +810,7 @@ passes `childArchived` and still closes the finish subscriptions before message 
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-97 wakeup-each                             3 replace-awaits-teardown
+104 wakeup-each                            3 replace-awaits-teardown
 16 interrupted-turn-tasks                  2 pi-capture-rejection-observed
 14 compact-reserves-turn                   2 interrupt-releases-foreground
  9 agent-send-interrupt                    2 force-cancel-releases-foreground
@@ -801,7 +819,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
                                            1 dead-run-settles
 ```
 
-160 sites under 13 names. `compact-reserves-turn`'s fourteen: seven in
+167 sites under 13 names. `compact-reserves-turn`'s fourteen: seven in
 `codex-app-server-agent.ts` (the wait's constant, its waiter list, the handler's `startsTurn`,
 the wait around `thread/compact/start`, the bounded waiter, and the flushes on a root turn's
 start and end), five in `agent-manager.ts` (the import, the reservation, the release call, and
@@ -812,11 +830,13 @@ omitted send to an archived agent), and the remote table in `connected-hosts/hos
 `pi-capture-rejection-observed`'s two: the `catch` in `pi/agent.ts` and its row in
 `pi/agent.test.ts`.
 
-`wakeup-each`'s 97 sites: 70 in `agent/finish-subscriptions/` (42 in `index.ts`, 12 in the buffer,
-3 in the stream, 1 in the store, 2 in `internal/notification.ts`, both fork test files' headers
+`wakeup-each`'s 104 sites: 74 in `agent/finish-subscriptions/` (43 in `index.ts`, 12 in the buffer,
+5 in the stream, 1 in `internal/observation.ts` (the local `current`), 1 in the store, 2 in
+`internal/notification.ts`, both fork test files' headers
 and 8 in the adapted upstream rows of `finish-subscriptions.test.ts`), one in `agent/creator-mark.ts`, four in
-`agent-manager.ts` (the import and its three label patches), two in `create-agent/create.ts` and
-two in `host-operations/index.ts` (each an import and the mark's write), two in
+`agent-manager.ts` (the import and its three label patches), two in `create-agent/create.ts` (an import and the mark's write), five in `host-operations/index.ts`
+(an import, the mark's write, `HostObservation`'s `current`, the remote read and its
+pass-through in the resolver), two in
 `tools/paseo-tools.ts` (the local and the routed cancel), one in `bootstrap.ts`, eight in
 `mcp-server.test.ts` (its `notifyOnFinish false` group, its creator group, the three adapted
 `create_agent MCP tool` rows, and the adapted #10864 row with its unowned control and fixture

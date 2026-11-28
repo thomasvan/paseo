@@ -85,10 +85,13 @@ export async function openFinishObservation(
     opened = resolve;
     failed = reject;
   });
+  // AIROOM-PATCH(wakeup-each): the host's read of the child as it stands, while the route is open.
+  let current: ((agentId: string) => Promise<AgentSnapshotPayload | null>) | undefined;
   const route = resolver
     .use(
       record.serverId,
       async (host) => {
+        if (host.current) current = (agentId) => host.current!(agentId); // AIROOM-PATCH(wakeup-each)
         const release = await host.observe(
           record.childAgentId,
           (snapshot, event, lastMessage) => observeState(buffer, snapshot, event, lastMessage),
@@ -133,7 +136,16 @@ export async function openFinishObservation(
     // AIROOM-PATCH(wakeup-each)
     turnPending: () => buffer.turnPending(),
     onTurn: (listener) => buffer.onTurn(listener),
-    state: () => buffer.state(),
+    // The child as it stands: a label patch while it is idle publishes nothing, so the host is
+    // read first. A host that cannot answer leaves the latest published state.
+    async state() {
+      const read = current;
+      if (read) {
+        const now = await read(record.childAgentId).catch(() => undefined);
+        if (now) return now;
+      }
+      return buffer.state();
+    },
     async close() {
       controller.abort();
       buffer.dispose();

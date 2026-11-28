@@ -57,8 +57,9 @@ export interface FinishObservationSession {
   /** AIROOM-PATCH(wakeup-each): calls `listener` on each observed turn, and now if one is pending. */
   onTurn?(listener: () => void): void;
   /**
-   * AIROOM-PATCH(wakeup-each): the child's latest state the observation saw, once it saw one.
-   * Read where no terminal carries it, as at the follow limit.
+   * AIROOM-PATCH(wakeup-each): the child as it stands: its host's current read, else the latest
+   * state the observation saw, once it saw one. Read for every re-arm decision, because a
+   * terminal carries the labels of its own moment and a label patch while idle publishes none.
    */
   state?(): Promise<WaitForFinishResult["final"]>;
 }
@@ -488,8 +489,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         if (signal.aborted) return;
         // A kept read that already took a terminal after a turn holds that turn: the record stays
         // open, so a restart before its delivery still reads it.
-        const awaitingTurn =
-          !(observation?.turnPending?.() ?? false) && reading?.value?.turnObserved !== true;
+        const turnHeld = () =>
+          (observation?.turnPending?.() ?? false) || reading?.value?.turnObserved === true;
+        const awaitingTurn = !turnHeld();
         const {
           requireParentOwnership: _captured,
           followingSince: _followed,
@@ -511,8 +513,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         gateOwed = false;
         following = createCycle();
         setAwaiting(awaitingTurn);
-        // A turn observed while the write was in flight opens the gate again.
-        if (awaitingTurn && observation?.turnPending?.()) turnObserved();
+        // A turn observed while the write was in flight opens the gate again, the kept read's
+        // terminal of such a turn included: by then that read has consumed the turn.
+        if (awaitingTurn && turnHeld()) turnObserved();
       });
     }
     /** AIROOM-PATCH(wakeup-each): a terminal the waiting gate drops: silent, and the watch stays armed. */
@@ -523,33 +526,37 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     }
     /**
      * AIROOM-PATCH(wakeup-each): a delivered `finished`, follow-limit notice or `was closed` of a
-     * child that is not archived re-arms when the child is the caller's own, read from `child`:
-     * the delivered terminal, or the child's state at the follow limit. Every other outcome keeps
-     * upstream's remove-and-stop. Decided before delivery, so the notice can say which.
+     * child that is not archived re-arms when the child is the caller's own, as it stands when this
+     * is decided (`childNow`): a detach, a reparent or a label patch since the terminal counts.
+     * Every other outcome keeps upstream's remove-and-stop. Decided before delivery, so the notice
+     * can say which, and again before the re-arm's write.
      */
-    function rearms(
-      notice: Notice | undefined,
-      archived: boolean,
-      child = notice?.result ?? null,
-    ): boolean {
-      if (!notice || archived) return false;
+    async function rearms(notice: Notice | undefined): Promise<boolean> {
+      if (!notice) return false;
       if (
         notice.reason !== "finished" &&
         notice.reason !== "was closed" &&
         notice.reason !== "is still working"
       )
         return false;
+      const child = await childNow(notice.result);
+      if (child && (await childIsArchived(record, child))) return false;
       return owned(record, child);
     }
     /**
-     * AIROOM-PATCH(wakeup-each): the child as it is at the follow limit. The follow holds the last
-     * terminal it decided, which a watch recovered while following never saw, so the observation's
-     * latest state comes first; it waits for the observation's first state, if none came yet.
+     * AIROOM-PATCH(wakeup-each): the child as it stands now, read through the observation. A
+     * terminal carries the labels of its own moment, and the follow holds the last terminal it
+     * decided, which a watch recovered while following never saw; `known` stands in only when the
+     * observation has no state of the child at all.
      */
-    async function childAtLimit(notice: Notice): Promise<FinishObservationResult | null> {
+    async function childNow(
+      known: FinishObservationResult | null,
+    ): Promise<FinishObservationResult | null> {
       const final = observation?.state ? await abortable(observation.state(), signal) : null;
-      if (!final) return notice.result;
-      return { status: "idle", final, lastMessage: null, error: null };
+      if (!final) return known;
+      return known
+        ? { ...known, final }
+        : { status: "idle", final, lastMessage: null, error: null };
     }
     const permissions = new Set<string>();
     let observation: FinishObservationSession | undefined;
@@ -595,9 +602,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         remoteFailures = 0;
         return result;
       } catch (error) {
-        // AIROOM-PATCH(wakeup-each): a turn the closing observation saw stays observed.
-        if (observation?.turnPending?.()) open = true;
-        await observation?.close();
+        // AIROOM-PATCH(wakeup-each): a turn the closing observation saw stays observed, one it saw
+        // while closing included, so it is read once the close has settled.
+        const closing = observation;
+        await closing?.close();
+        if (closing?.turnPending?.()) open = true;
         observation = undefined;
         reading = undefined; // AIROOM-PATCH(wakeup-each)
         signal.throwIfAborted();
@@ -633,10 +642,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       // AIROOM-PATCH(wakeup-each): at the limit, ownership and archive state are the child's own.
       if (outcome === FOLLOW_LIMIT) {
         const notice = await following.decide(outcome);
-        if (!notice) return { rearms: false };
-        const child = await childAtLimit(notice);
-        const archived = !!child && (await childIsArchived(record, child));
-        return { notice, rearms: rearms(notice, archived, child) };
+        return { notice, rearms: await rearms(notice) };
       }
       // AIROOM-PATCH(wakeup-each): an archived child needs no turn: it reads `was closed` and
       // disarms. Any other terminal the waiting gate drops is silent.
@@ -644,7 +650,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         return { notice: { reason: "was closed", result: outcome, work: [] }, rearms: false };
       if (gatedOut(outcome)) return "gated";
       const notice = await following.decide(outcome);
-      return { notice, rearms: rearms(notice, false) };
+      return { notice, rearms: await rearms(notice) }; // AIROOM-PATCH(wakeup-each)
     }
     /** Handles one outcome. Returns true once the subscription has ended. */
     async function step(): Promise<boolean> {
@@ -679,8 +685,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       }
       // A removal failure retries only the commit, never the already accepted callback.
       if (notice && endsSubscription(notice.reason)) {
-        // AIROOM-PATCH(wakeup-each): a storage failure retries only the re-arm, as above.
-        if (!current.rearms) return end(true);
+        // AIROOM-PATCH(wakeup-each): a storage failure retries only the re-arm, as above. Ownership
+        // is read again first: a detach while the caller had not yet taken the notice ends it.
+        if (!current.rearms || !(await rearms(notice))) return end(true);
         await rearm();
       }
       current = undefined;
