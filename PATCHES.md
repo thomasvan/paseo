@@ -4,43 +4,66 @@ Local patches carried on `airoom/patches` (fork `thomasvan/paseo`) on top of ups
 `getpaseo/paseo`. A patch is a change this fork makes to upstream code; git holds how each one
 came to be, and this file says what each one does now, why, and how to carry it through a sync.
 
-Every site of the fork's diff against upstream in `packages/` carries `AIROOM-PATCH(<name>)`,
-except the ones listed here. A site is the innermost named declaration that holds a changed line: a
-function, method, constructor or accessor (nested and object-literal methods included), a class
-property, an interface or type-literal member, a type alias, a module-level variable, an import, or
-a `test`, `it` or `describe` call, named by its title. Local variables, object-literal properties,
-parameters and log-object keys belong to the declaration around them. A site is marked when the
-marker sits in its own changed lines, in the comment lines directly above its first changed line, or
-directly above the declaration; a declaration the fork added whole inside a marked one is covered by
-it. A changed line outside any declaration is its own site. Entries are grouped by patch and name
-each declaration in full, the file once.
+Every hunk of `git diff -U0 <v0.18.1> HEAD -- packages/` carries `AIROOM-PATCH(<name>)` in its
+own added lines or in the comment lines directly above its first changed line, and so does every
+named declaration a changed line touches, except those listed here. A declaration is the innermost
+function, method, constructor or accessor (nested and object-literal methods included), class
+property, interface or type-literal member, type alias, module-level variable, import, or `test`,
+`it` or `describe` call (named by its title) around a changed line; local variables, object-literal
+properties, parameters and log-object keys belong to the declaration around them. It is marked when
+the marker sits in its own changed lines, in the comment lines directly above its first changed
+line, or directly above the declaration; a declaration the fork added whole inside a marked one is
+covered by it. A changed line outside any declaration is its own site. A marker elsewhere in a big
+function covers neither its other hunks nor its other declarations, so the list names each unmarked
+hunk by the declaration it changes, and each unmarked declaration, whether or not its hunk holds
+another declaration's marker. Entries are grouped by patch and name each declaration in full, the
+file once.
 
 - `wakeup-each`: in `finish-subscriptions/index.ts`, the `FinishSubscriptionPair` type, `key`
   (its `FinishSubscriptionPair` parameter), `createFinishSubscriptions`' nested `suppressed`
   (`return !parented(record, result)`), and, nested in its `run`, `writeGateOpen`, `openGate`,
   `turnObserved` and `createCycle`, and the `rearms: boolean` member of the return type of `decide`;
-  in `internal/observation-buffer.ts`, `createObservationBuffer`'s nested `see` and its returned
-  `state()`; in `internal/observation-stream.ts`, the `state()` of the object
-  `openFinishObservation` returns. Test: `following` (its `watch` parameter) in
-  `finish-subscriptions.test.ts`'s describe "a child that ends its turn while it is still working".
+  in `internal/notification.ts`, `formatFinishNotificationBody` (`!params.continues`); in
+  `internal/observation-buffer.ts`, the doc comment of `createObservationBuffer`, the
+  `consumedTurns` read in its `next`, its nested `see` and its returned `state()`; in
+  `internal/observation-stream.ts`, the `opensTurn` line in `observeState` and the `state()` of the
+  object `openFinishObservation` returns; in `create-agent/create.ts`, the `labels` spread in
+  `resolveMcpCreateAgent`; in `tools/paseo-tools.ts`, the closing brace of the notify-on-finish
+  branch in `createToolCatalog`'s `prepareRemoteNotification`; in
+  `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in `delegateFleetThroughMcp`'s
+  `expectCompletion`. Tests: in `finish-subscriptions.test.ts`, `following` (its `watch` parameter),
+  the test "failed removal after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment on the one record kept and its `waits.length === 2` wait),
+  and the test "a child the caller does not own is reported once and the watch ends when it settles"
+  (its removed comment and `"peer"` assertion), the last two in the describe "a child that ends its
+  turn while it is still working"; in `mcp-server.test.ts`, the `parentPrompts()` length of the `it`
+  "a child the caller does not own reports nothing for a turn after it settled"; the `awaitingTurn` expectations of the test "remote finish observation survives a permission checkpoint until resumed completion" in `hosts.e2e.test.ts` (a comment, a message and the expectation) and of the test "durable finish subscriptions recover a running child after restart (abrupt=%s)" in `daemon-restart-resume.e2e.test.ts` (two).
 - `detached-arg`: in `mcp-parity.e2e.test.ts`, `createCanonicalChildAgent` and the `test.each`
   titled "create_agent with $args keeps the parent agent label: $parentLabel" in
   `describe("Suite A: Core Fixes")`.
 - `codex-foreground-release`: `AgentSession.releaseForegroundTurn` in `agent-sdk-types.ts`;
-  `wrapSessionProvider` in `provider-registry.ts` (its `releaseForegroundTurn` forward);
-  `CodexAppServerAgentSession.interrupt` in `providers/codex-app-server-agent.ts` (its
-  `interruptWithoutIdentifiedTurn` call); `ControlledInterruptSession.heldForegroundTurnId` in
-  `agent-manager.test.ts`.
+  `wrapSessionProvider` in `provider-registry.ts` (its `releaseForegroundTurn` forward); in
+  `providers/codex-app-server-agent.ts`, the clearing line of
+  `CodexAppServerAgentSession.releaseForegroundTurn` (`this.activeForegroundTurnId = null`) and
+  `CodexAppServerAgentSession.interrupt` (its `interruptWithoutIdentifiedTurn` call);
+  `ControlledInterruptSession.heldForegroundTurnId` in `agent-manager.test.ts`.
 - `compact-reserves-turn`: in `providers/codex-app-server-agent.ts`,
-  `CodexAppServerAgentSession.flushRootTurnAnnouncementWaiters`, and in the return type of
+  `CodexAppServerAgentSession.flushRootTurnAnnouncementWaiters`, in the return type of
   `CodexAppServerAgentSession.tryHandleOutOfBand` the `startsTurn?: boolean` member and the `run`
-  signature beside it, which is only reflowed.
+  signature beside it, which is only reflowed, and the `announced.cancel()` and
+  `await announced.promise` lines of `CodexAppServerAgentSession.executeCompactCommand`.
+- `pi-capture-rejection-observed`: the `const result` line of
+  `PiRpcAgentSession.waitForExtensionResult` in `providers/pi/agent.ts`.
 - `agent-message-raw-body`: in `agent-messages/envelope.ts`, `ENVELOPE_TAG`,
   `ESCAPED_ENVELOPE_TAG`, `RAW_ENVELOPE_TAG`, `escapeEnvelopeTags` and `unescapeEnvelopeTags` (the
   marker sits above `TAG`, the first of them), and `formatAgentMessage` (its `body` and `encoding`
-  lines and the template return).
+  lines and the template return); the two `body="raw"` expectations of the test "batches retain each
+  sender's attachment context and image order" in `agent-messages/delivery.test.ts`.
 - `agent-send-interrupt`: `addSendOptions` in `cli/src/commands/agent/send.ts` (the `--behavior`
-  help text).
+  help text); in `tools/paseo-tools.ts`, `createToolCatalog`'s `send_agent_prompt` behavior text (the
+  `activeTurnBehavior` description, "Default "interrupt": …") and tool summary ("Send a message to
+  another agent. The response returns at once. …"); the changed rows of the `it` "$behavior from
+  agent-scoped=$agentScoped to a working agent (steering: $steering) is $outcome" in the describe
+  "send_agent_prompt MCP tool" of `mcp-server.test.ts`.
 - `interrupted-turn-tasks`: in `providers/claude/agent.ts`, `INTERRUPTED_TURN_TASK_STOP_TIMEOUT_MS`,
   `ClaudeAgentSession.startedCommandUuidsBeforeInit` and
   `ClaudeAgentSession.unboundShellTaskInterrupt` (the marker sits above the property before them).
@@ -59,8 +82,7 @@ Test rows a patch adds to an upstream suite are named in its section, and fork-o
 open with `AIROOM-PATCH coverage (<name>)`. When a hunk conflicts, re-apply the patch's intent
 onto upstream's current shape from its section below; do not restore an old diff. Find the
 unmarked sites by walking `git diff -U0 <previous target> HEAD -- packages/` hunk by hunk, not by
-the markers: a marker in any of a site's own changed lines marks the whole site, so a marked
-declaration can hold a hunk that has no marker of its own.
+the markers.
 
 ## Current upstream sync
 
