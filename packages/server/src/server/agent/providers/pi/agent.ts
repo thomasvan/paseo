@@ -2002,26 +2002,29 @@ export class PiRpcAgentSession implements AgentSession {
   private async requestEntryCapture(reason: string): Promise<void> {
     const requestId = randomUUID();
     const resultPromise = this.waitForExtensionResult(requestId);
-    // AIROOM-PATCH(pi-capture-rejection-observed): if the prompt below rejects, this
-    // function throws before it awaits resultPromise. The result stays pending, and
-    // close() (the history-purpose close in streamHistory's finally included) or the
-    // extension timeout rejects it with nothing awaiting it. The daemon worker treats an
-    // unhandled rejection as fatal. The no-op handler observes that rejection; the
-    // `await resultPromise` below still throws when it is reached.
-    resultPromise.catch(() => undefined);
     const payload = Buffer.from(JSON.stringify({ requestId, reason })).toString("base64url");
     await this.runtimeSession.prompt(`/${PASEO_PI_CAPTURE_EXTENSION_COMMAND} ${payload}`);
     await resultPromise;
   }
 
   private waitForExtensionResult(requestId: string): Promise<unknown> {
-    return new Promise((resolve, reject) => {
+    const result = new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingExtensionResults.delete(requestId);
         reject(new Error(`Pi extension result timed out for request ${requestId}`));
       }, this.extensionTimeoutMs);
       this.pendingExtensionResults.set(requestId, { resolve, reject, timer });
     });
+    // AIROOM-PATCH(pi-capture-rejection-observed): both callers (requestEntryCapture and
+    // runPiTreeExtensionCommand) start this wait, then await `runtimeSession.prompt`, and
+    // await the result only after it. If the prompt rejects, the caller throws before it
+    // awaits the result. The result stays pending, and close() (the history-purpose close
+    // in streamHistory's finally included) or the extension timeout rejects it with
+    // nothing awaiting it. The daemon worker treats an unhandled rejection as fatal. The
+    // no-op handler observes that rejection; the caller's own `await` of the returned
+    // promise still throws when it is reached.
+    result.catch(() => undefined);
+    return result;
   }
 
   private resolveExtensionResult(requestId: string, result: unknown): void {

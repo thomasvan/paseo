@@ -4119,6 +4119,40 @@ describe("PiRpcAgentSession entry capture rejection", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(unhandled).toEqual([]);
   });
+
+  test("a tree navigation prompt that rejects during a rewind leaves no unhandled rejection when the runtime closes", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    onTestFinished(() => {
+      process.off("unhandledRejection", onUnhandled);
+    });
+    const { pi, session } = await createSession();
+    const fakeSession = pi.latestSession();
+    fakeSession.treeUserEntries = [{ id: "entry-1", parentId: null, text: "first prompt" }];
+    fakeSession.historyUserEntries = fakeSession.treeUserEntries;
+    const navigationError = new Error("tree navigation prompt rejected");
+    const prompt = fakeSession.prompt.bind(fakeSession);
+    fakeSession.prompt = async (message, images) => {
+      if (message.startsWith("/paseo_tree ")) {
+        throw navigationError;
+      }
+      return prompt(message, images);
+    };
+
+    await expect(session.revertConversation({ messageId: "entry-1" })).rejects.toThrow(
+      navigationError,
+    );
+
+    // Closing the runtime rejects the tree navigation result nothing awaits any more.
+    await session.close();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(fakeSession.treeNavigationRequests).toEqual([]);
+    expect(unhandled).toEqual([]);
+  });
 });
 
 test("pi runtime safety protects queued replies and runtime-owned activity", async () => {

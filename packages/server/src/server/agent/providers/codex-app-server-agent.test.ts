@@ -1104,6 +1104,7 @@ process.stdin.on("data", (chunk) => {
   }
 }
 
+// AIROOM-PATCH(codex-foreground-release): the teardown wait, its flush sites, and the refused-start release.
 describe("Codex foreground teardown wait (replace path)", () => {
   // The replace path can call startTurn while the interrupted turn is still
   // tearing down: the manager's force-cancel settles its run record before
@@ -1224,6 +1225,7 @@ describe("Codex foreground teardown wait (replace path)", () => {
   });
 });
 
+// AIROOM-PATCH(codex-foreground-release): a disposed client releases the slot.
 describe("Codex client disposal", () => {
   test("releases the foreground slot when the client is disposed", async () => {
     // A failed reconnect disposes the client and clears the native turn id.
@@ -5558,6 +5560,7 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  // AIROOM-PATCH(codex-foreground-release): an already-idle interrupt releases through the keyed path.
   test("flushes a queued startTurn when Codex reports the interrupted turn is already idle", async () => {
     // An already-idle interrupt releases the slot through the keyed path, which
     // wakes a startTurn queued on it at once.
@@ -5651,8 +5654,9 @@ describe("Codex app-server provider", () => {
       appServer.completeTurn();
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      // The turn was accepted but never identified, so there is nothing to
-      // interrupt and the call resolves as a no-op rather than throwing.
+      // AIROOM-PATCH(codex-foreground-release): the turn was accepted but never
+      // identified, so there is nothing to interrupt and the call resolves as a
+      // no-op rather than throwing.
       await expect(interruptPromise).resolves.toBeUndefined();
       await resultPromise;
       expect(interruptedTurns).toEqual([]);
@@ -5662,6 +5666,7 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  // AIROOM-PATCH(codex-foreground-release): an interrupt of an unidentified turn resolves and releases its slot.
   test("releases the foreground slot when no turn was ever identified", async () => {
     // Codex accepted turn/start but never published a native turn id, so the
     // interrupt no-ops. No turn-end event is coming to release the foreground
@@ -5681,6 +5686,7 @@ describe("Codex app-server provider", () => {
     expect(internals.activeForegroundTurnId).toBeNull();
   });
 
+  // AIROOM-PATCH(codex-foreground-release): the release leaves a live identified turn its slot.
   test("keeps the foreground slot when the turn was identified", async () => {
     const session = createSession();
     const requests: string[] = [];
@@ -5705,6 +5711,7 @@ describe("Codex app-server provider", () => {
     expect(internals.activeForegroundTurnId).toBe("test-turn");
   });
 
+  // AIROOM-PATCH(codex-foreground-release): the release is keyed: a newer turn keeps its slot.
   test("leaves the foreground slot to a newer turn that raced into it", async () => {
     const session = createSession();
     const internals = castInternals<{

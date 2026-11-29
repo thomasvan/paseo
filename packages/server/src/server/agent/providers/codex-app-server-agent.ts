@@ -172,7 +172,7 @@ function isCodexAlreadyUnarchivedError(error: unknown, threadId: string): boolea
   return message.includes(`no archived rollout found for thread id ${threadId}`);
 }
 
-// AIROOM-PATCH(replace-awaits-teardown)
+// AIROOM-PATCH(codex-foreground-release)
 // How long an incoming turn waits for the previous foreground turn's teardown
 // before refusing. A replace path can reach startTurn while the interrupted
 // turn is still tearing down: the manager's force-cancel settles its run
@@ -3838,7 +3838,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly turnNamespace = randomUUID();
   private nextTurnOrdinal = 0;
   private activeForegroundTurnId: string | null = null;
-  // AIROOM-PATCH(replace-awaits-teardown): resolved whenever the foreground turn
+  // AIROOM-PATCH(codex-foreground-release): resolved whenever the foreground turn
   // clears, so an incoming startTurn can
   // wait out a teardown instead of refusing a milliseconds-wide race.
   private foregroundTurnClearWaiters: Array<() => void> = [];
@@ -4185,6 +4185,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     this.activeForegroundTurnId = null;
     this.activeClientMessageId = null;
+    // AIROOM-PATCH(codex-foreground-release): wake the startTurn waiters.
     this.flushForegroundTurnClearWaiters();
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
@@ -4896,6 +4897,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     });
   }
 
+  // AIROOM-PATCH(codex-foreground-release): resolves every startTurn waiter.
   private flushForegroundTurnClearWaiters(): void {
     if (this.foregroundTurnClearWaiters.length === 0) return;
     const waiters = this.foregroundTurnClearWaiters;
@@ -4930,6 +4932,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     for (const resolve of waiters) resolve();
   }
 
+  // AIROOM-PATCH(codex-foreground-release): the bounded wait a startTurn does on a held slot.
   private async waitForForegroundTurnClear(timeoutMs: number): Promise<void> {
     if (!this.activeForegroundTurnId) return;
     await new Promise<void>((resolve) => {
@@ -4964,7 +4967,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     options?: AgentRunOptions,
   ): Promise<{ turnId: string }> {
     if (this.activeForegroundTurnId || this.pendingForegroundStart) {
-      // AIROOM-PATCH(replace-awaits-teardown): wait bounded for the previous
+      // AIROOM-PATCH(codex-foreground-release): wait bounded for the previous
       // turn's teardown; only a turn that
       // genuinely will not end is refused. The wait tracks
       // activeForegroundTurnId only, so a concurrent in-flight start returns
@@ -5044,6 +5047,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingForegroundTurnIdentification = null;
       this.activeForegroundTurnId = null;
       this.activeClientMessageId = null;
+      // AIROOM-PATCH(codex-foreground-release): wake the startTurn waiters.
       this.flushForegroundTurnClearWaiters();
       throw error;
     } finally {
@@ -5692,7 +5696,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     await this.interruptIdentifiedTurn(turnId, foregroundTurnId);
   }
 
-  // AIROOM-PATCH(dead-run-settles): extracted from `interrupt` so it stays under
+  // AIROOM-PATCH(codex-foreground-release): extracted from `interrupt` so it stays under
   // the complexity limit; behavior is unchanged. Nothing identifiable to
   // interrupt — resolve rather than throw, matching the claude and acp
   // providers: throwing leaves the manager reading the cancel as
@@ -5712,7 +5716,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       },
       "provider.codex.interrupt.no_identified_turn_noop",
     );
-    // AIROOM-PATCH(interrupt-releases-foreground): the turn was never identified,
+    // AIROOM-PATCH(codex-foreground-release): the turn was never identified,
     // so no turn-end event will arrive to
     // release the foreground slot, and every later startTurn would refuse
     // with "A foreground turn is already active". Release only the slot this
@@ -5722,7 +5726,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  // AIROOM-PATCH(interrupt-releases-foreground): extracted from `interrupt` (see
+  // AIROOM-PATCH(codex-foreground-release): extracted from `interrupt` (see
   // `interruptWithoutIdentifiedTurn`); behavior unchanged.
   private async interruptIdentifiedTurn(
     turnId: string,
@@ -5731,6 +5735,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     // The caller guarantees a live client (the guard runs before dispatch);
     // narrow here because the extracted helper cannot inherit the narrowing.
     const client = this.client;
+    // AIROOM-PATCH(codex-foreground-release): the guard of the extracted helper.
     if (!client) {
       return;
     }
@@ -5779,7 +5784,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  // AIROOM-PATCH(force-cancel-releases-foreground): a force-canceled run settles
+  // AIROOM-PATCH(codex-foreground-release): a force-canceled run settles
   // the manager's run record, but nothing on that
   // path clears this session's foreground slot. The slot is released only when
   // Codex reports the turn ended, and a force-cancel happens precisely because
@@ -5980,6 +5985,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.startupEvents = null;
     this.activeForegroundTurnId = null;
     this.activeClientMessageId = null;
+    // AIROOM-PATCH(codex-foreground-release): wake the startTurn waiters.
     this.flushForegroundTurnClearWaiters();
     this.pendingForegroundTurnIdentification?.resolve(null);
     this.pendingForegroundTurnIdentification = null;
@@ -6007,7 +6013,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.background.stop();
     const client = this.client;
     this.connectionState = "disconnected";
-    // AIROOM-PATCH(dispose-releases-foreground): a disposed client cannot own a
+    // AIROOM-PATCH(codex-foreground-release): a disposed client cannot own a
     // live turn, so release the foreground slot
     // with it. Without this, a failed reconnect clears the native turn id and
     // leaves activeForegroundTurnId held forever, and every later startTurn
@@ -7226,6 +7232,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     this.activeForegroundTurnId = null;
     this.activeClientMessageId = null;
+    // AIROOM-PATCH(codex-foreground-release): wake the startTurn waiters.
     this.flushForegroundTurnClearWaiters();
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
