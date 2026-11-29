@@ -1974,6 +1974,7 @@ class ControlledInterruptSession extends TestAgentSession {
   }
 
   override async startTurn(): Promise<{ turnId: string }> {
+    // AIROOM-PATCH(codex-foreground-release): the turn holds the slot the force-cancel releases.
     this.heldForegroundTurnId = this.turnId;
     setTimeout(() => {
       this.pushEvent({ type: "turn_started", provider: this.provider, turnId: this.turnId });
