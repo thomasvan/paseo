@@ -11,7 +11,10 @@ patch they belong to names where it matters:
   `send_agent_prompt` tool summary in `tools/paseo-tools.ts`.
 - `agent-message-raw-body`: the `body` and `encoding` lines of `formatAgentMessage`
   (`agent-messages/envelope.ts`). The escape helper and the parser are marked.
-- `wakeup-each`: the `FinishSubscriptionPair` type in `finish-subscriptions/index.ts`.
+- `wakeup-each`: the `FinishSubscriptionPair` type in `finish-subscriptions/index.ts`; in the same
+  file the gate's write path inside `run`'s closure, `writeGateOpen`, `openGate`,
+  `turnObserved` and `createCycle`, whose neighbours are marked; and the `watch` parameter of
+  `following` in `finish-subscriptions.test.ts`, which the marked unowned-control test passes.
 - `codex-foreground-release`: the optional `releaseForegroundTurn` in `agent-sdk-types.ts` and
   its forward in `provider-registry.ts`'s `wrapSessionProvider`.
 - `compact-reserves-turn`: `flushRootTurnAnnouncementWaiters` in `codex-app-server-agent.ts`.
@@ -57,7 +60,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Nine patches, 188 marker sites.
+Nine patches, 189 marker sites.
 
 ## Where the tests live
 
@@ -405,10 +408,14 @@ new turn instead of stale closure`.
 
 - **What:** the Codex session's single `activeForegroundTurnId` slot
   (`providers/codex-app-server-agent.ts`, with `agent-manager.ts`, `agent-sdk-types.ts` and
-  `provider-registry.ts`) is released on every path that ends a foreground turn. Every release
-  goes through one keyed `releaseForegroundTurn(turnId)`, which clears the slot only for the turn
-  that owns it, wakes every `startTurn` waiting on it and resolves the pending turn
-  identification. The fixes:
+  `provider-registry.ts`) is released on every path that ends a foreground turn, and every release wakes the
+  `startTurn` waiters through `flushForegroundTurnClearWaiters`. Two kinds of release exist.
+  The keyed `releaseForegroundTurn(turnId)` clears the slot only for the turn that owns it,
+  flushes the waiters and resolves the pending turn identification; interrupt, dispose and
+  force-cancel go through it. The direct clears set the slot to null and flush the waiters in
+  place: `handleTurnCompletedNotification` (normal completion, failure or interruption),
+  `handleUnexpectedTermination`, the `catch` of `startTurn` (a failed `turn/start` or a
+  cancelled start) and `close()`. A sync keeps the flush at every one of them. The fixes:
   - **Teardown wait:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` for a held slot to
     clear before refusing. A replace reaches `startTurn` milliseconds before the interrupted
     turn's teardown clears the slot, because the manager's force-cancel settles its run record
@@ -428,9 +435,9 @@ new turn instead of stale closure`.
     `wrapSessionProvider` enumerates the session surface by hand, so a method it does not forward
     never runs.
 - **One section:** the fixes cannot retire one at a time. Interrupt, dispose and force-cancel all
-  release through `releaseForegroundTurn`, which flushes the waiters the teardown wait adds.
-  Without the wait the flushes wake nothing; without the releases the wait times out against a
-  turn that never ends.
+  release through `releaseForegroundTurn`, and the direct clears flush on their own; both flush
+  the waiters the teardown wait adds. Without the wait the flushes wake nothing; without the
+  releases the wait times out against a turn that never ends.
 - **Known limits:** a turn Codex accepted (`turn/start` answered) but never announced
   (`turn/started`) is not released. `interrupt()` first awaits
   `pendingForegroundTurnIdentification.promise` while the foreground turn has no `currentTurnId`
@@ -488,8 +495,11 @@ runtime closes` drives a history-purpose resume whose capture prompt rejects, an
   `unhandledRejection` reached the process; `a tree navigation prompt that rejects during a
 rewind leaves no unhandled rejection when the runtime closes` does the same for rewind's
   `navigateTree`.
-- **Retire when:** upstream observes the pending result in `waitForExtensionResult`, or awaits it
-  before the prompt in both callers. Issue
+- **Retire when:** upstream observes the pending result from the moment it is created, in
+  `waitForExtensionResult` or in both callers, while the prompt is still sent first and each
+  caller's `await` still rejects. The extension's command handler, which the prompt itself
+  invokes, produces the result, so awaiting the result before the prompt is sent waits until the
+  extension timeout. Issue
   [#11315](https://github.com/getpaseo/paseo/issues/11315) reports it, open. PR
   [#4473](https://github.com/getpaseo/paseo/pull/4473) (open) reads pi history without a runtime,
   which retires only the history-read caller; rewind's still needs the observer.
@@ -813,7 +823,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 
 ```
 104 wakeup-each
- 30 codex-foreground-release
+ 31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
   9 agent-send-interrupt
@@ -823,7 +833,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-188 sites under 9 names.
+189 sites under 9 names.
 
 Then merge and verify:
 
