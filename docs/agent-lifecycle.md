@@ -211,10 +211,10 @@ ends after 24 hours with an "is still working" notice. Remote children and provi
 report their first turn end as `finished`.
 
 This fork (`wakeup-each` in `PATCHES.md`) keeps a settled subscription when the caller owns the child:
-the child's parent label or creator mark names the caller on this server, read from the child as it
-stands when the subscription settles. The watch ends once neither label names the caller, so a
-detach ends it only when the creator mark does not name the caller too. A create subscription's own
-parent requirement stays the parent label alone. After `finished`, the
+the child's parent label or [creator mark](../PATCHES.md#wakeup-each) names the caller on this server,
+read from the child as it stands when the subscription settles. A re-arm needs one of the two to name
+the caller; when neither does, the subscription ends instead of re-arming. A parent-owned creation
+watch still stops after a detach, as above. After `finished`, the
 limit notice (which then says the caller will still be notified), or a `was closed` of a child that
 is not archived, the subscription re-arms without
 `followingSince` and waits for the child's next turn, whoever starts it, so the caller hears every
