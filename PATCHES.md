@@ -4,24 +4,41 @@ Local patches carried on `airoom/patches` (fork `thomasvan/paseo`) on top of ups
 `getpaseo/paseo`. A patch is a change this fork makes to upstream code; git holds how each one
 came to be, and this file says what each one does now, why, and how to carry it through a sync.
 
-Every patch site in code is marked `AIROOM-PATCH(<name>)`, except these, which the section of the
-patch they belong to names where it matters:
+Every hunk of the fork's diff against upstream in `packages/` carries `AIROOM-PATCH(<name>)` in its
+own added lines or in the comment lines directly above its first changed line, except these, which
+name the member, test or line each changes, grouped by patch:
 
-- `agent-send-interrupt`: the `--behavior` help text in `cli/src/commands/agent/send.ts` and the
-  `send_agent_prompt` tool summary in `tools/paseo-tools.ts`.
-- `agent-message-raw-body`: the `body` and `encoding` lines of `formatAgentMessage`
-  (`agent-messages/envelope.ts`). The escape helper and the parser are marked.
-- `wakeup-each`: the `FinishSubscriptionPair` type in `finish-subscriptions/index.ts`; in the same
-  file the gate's write path inside `run`'s closure, `writeGateOpen`, `openGate`,
-  `turnObserved` and `createCycle`, whose neighbours are marked; and the `watch` parameter of
-  `following` in `finish-subscriptions.test.ts`, which the marked unowned-control test passes.
-- `codex-foreground-release`: the optional `releaseForegroundTurn` in `agent-sdk-types.ts` and
-  its forward in `provider-registry.ts`'s `wrapSessionProvider`.
-- `compact-reserves-turn`: `flushRootTurnAnnouncementWaiters` in `codex-app-server-agent.ts`.
-- Imports a marked test needs, in `mcp-server.test.ts` and `codex-app-server-agent.test.ts`, and
-  `detached-arg`'s tests in `mcp-parity.e2e.test.ts` (`createCanonicalChildAgent` and the two-row
-  table).
-- The fork guards of _Where the tests live_.
+- `wakeup-each`: in `finish-subscriptions/index.ts`, the `FinishSubscriptionPair` type and the
+  `decide` signature in `createFinishSubscriptions`; `internal/notification.ts`'s
+  `formatFinishNotificationBody` (`!params.continues`); `internal/observation-buffer.ts`'s doc
+  comment on `FinishObservationResult` and the `consumedTurns` read in `createObservationBuffer`;
+  `internal/observation-stream.ts`'s `opensTurn` line in `observeState`; `create-agent/create.ts`'s
+  `labels` spread in `resolveMcpCreateAgent`; the closing brace of the notify-on-finish branch in
+  `tools/paseo-tools.ts`'s `createToolCatalog`; `expectCompletion`'s `.toBe(finishes)` in
+  `app/e2e/support/helpers/subagents.ts`. Tests: in `finish-subscriptions.test.ts`, the two
+  changed assertions of the failed-removal test, the `watch` parameter of `following` (which the
+  marked unowned-control test passes), and that test's removed comment and `"peer"` assertion; in
+  `mcp-server.test.ts`, the `parentPrompts()` length of the finish-notifications describe; the
+  `awaitingTurn` expectations in `hosts.e2e.test.ts` and `daemon-restart-resume.e2e.test.ts`.
+- `detached-arg`: `createCanonicalChildAgent` and the two-row table in `mcp-parity.e2e.test.ts`.
+- `codex-foreground-release`: the optional `releaseForegroundTurn` in `agent-sdk-types.ts`, its
+  forward in `provider-registry.ts`'s `wrapSessionProvider`, and the clearing lines of
+  `CodexAppServerAgentSession.releaseForegroundTurn`.
+- `compact-reserves-turn`: in `codex-app-server-agent.ts`, the `startsTurn?: boolean` field of
+  `CodexAppServerAgentSession.tryHandleOutOfBand`'s return type, and the `announced.cancel()` and
+  `await announced.promise` lines of the compact path.
+- `pi-capture-rejection-observed`: the `const result` line of `waitForExtensionResult` in
+  `providers/pi/agent.ts`.
+- `agent-message-raw-body`: the `body` and `encoding` lines and the template return of
+  `formatAgentMessage` (`agent-messages/envelope.ts`), and the two `body="raw"` expectations in
+  `delivery.test.ts`'s attachment-batching test.
+- `agent-send-interrupt`: the `--behavior` help text in `cli/src/commands/agent/send.ts`, the
+  `send_agent_prompt` behavior text and tool summary in `tools/paseo-tools.ts`, and the changed
+  rows of `mcp-server.test.ts`'s `send_agent_prompt MCP tool` describe.
+- Test-only: the imports a marked test needs in `mcp-server.test.ts` and
+  `codex-app-server-agent.test.ts`, and the fork guards of _Where the tests live_
+  (`schedule/service.test.ts`, `mcp-server.test.ts`'s `list_agents` test, and the fork-only
+  `create-agent/create.airoom.test.ts`, which has no marker).
 
 Test rows a patch adds to an upstream suite are named in its section, and fork-only test files
 open with `AIROOM-PATCH coverage (<name>)`. When a hunk conflicts, re-apply the patch's intent
