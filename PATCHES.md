@@ -4,9 +4,12 @@ Local patches carried on `airoom/patches` (fork `thomasvan/paseo`) on top of ups
 `getpaseo/paseo`. A patch is a change this fork makes to upstream code; git holds how each one
 came to be, and this file says what each one does now, why, and how to carry it through a sync.
 
-Every hunk of `git diff -U0 <v0.18.1> HEAD -- packages/` carries `AIROOM-PATCH(<name>)` in its
-own added lines or in the comment lines directly above its first changed line, and so does every
-named declaration a changed line touches, except those listed here. A declaration is the innermost
+In a file upstream owns, every hunk of `git diff -U0 <v0.18.1> HEAD -- packages/` carries
+`AIROOM-PATCH(<name>)` in its own added lines or in the comment lines directly above its first
+changed line, and so does every named declaration a changed line touches, except those listed
+here. A file the fork adds whole is marked by a header at its top, `AIROOM-PATCH(<name>)` or
+`AIROOM-PATCH coverage (<name>)`; the one exception is the fork guard
+`create-agent/create.airoom.test.ts`, which has no marker. A declaration is the innermost
 function, method, constructor or accessor (nested and object-literal methods included), class
 property, interface or type-literal member, type alias, module-level variable, import, or `test`,
 `it` or `describe` call (named by its title) around a changed line; local variables, object-literal
@@ -34,8 +37,8 @@ file once.
   `expectCompletion`. Tests: in `finish-subscriptions.test.ts`, `following` (its `watch` parameter),
   the test "failed removal after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment on the one record kept and its `waits.length === 2` wait),
   and the test "a child the caller does not own is reported once and the watch ends when it settles"
-  (its removed comment and `"peer"` assertion), the last two in the describe "a child that ends its
-  turn while it is still working"; in `mcp-server.test.ts`, the `parentPrompts()` length of the `it`
+  (its removed comment and `"peer"` assertion); this test and `following` sit in the describe "a child that
+  ends its turn while it is still working"; in `mcp-server.test.ts`, the `parentPrompts()` length of the `it`
   "a child the caller does not own reports nothing for a turn after it settled"; the `awaitingTurn` expectations of the test "remote finish observation survives a permission checkpoint until resumed completion" in `hosts.e2e.test.ts` (a comment, a message and the expectation) and of the test "durable finish subscriptions recover a running child after restart (abrupt=%s)" in `daemon-restart-resume.e2e.test.ts` (two).
 - `detached-arg`: in `mcp-parity.e2e.test.ts`, `createCanonicalChildAgent` and the `test.each`
   titled "create_agent with $args keeps the parent agent label: $parentLabel" in
@@ -79,7 +82,7 @@ file once.
   `create-agent/create.airoom.test.ts`, which has no marker.
 
 Test rows a patch adds to an upstream suite are named in its section, and fork-only test files
-open with `AIROOM-PATCH coverage (<name>)`. When a hunk conflicts, re-apply the patch's intent
+open with a header in either form, as above. When a hunk conflicts, re-apply the patch's intent
 onto upstream's current shape from its section below; do not restore an old diff. Find the
 unmarked sites by walking `git diff -U0 <previous target> HEAD -- packages/` hunk by hunk, not by
 the markers.
