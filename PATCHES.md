@@ -4,123 +4,94 @@ Local patches carried on `airoom/patches` (fork `thomasvan/paseo`) on top of ups
 `getpaseo/paseo`. A patch is a change this fork makes to upstream code; git holds how each one
 came to be, and this file says what each one does now, why, and how to carry it through a sync.
 
-Every patch site in code is marked `AIROOM-PATCH(<name>)`, except two one-line sites of
-`force-cancel-releases-foreground`: the optional `releaseForegroundTurn` in `agent-sdk-types.ts`
-and its forward in `provider-registry.ts`'s `wrapSessionProvider`, which its section names. Test
-rows a patch adds to an upstream suite are named in its section, and fork-only test files open
-with `AIROOM-PATCH coverage (<name>)`. When a hunk conflicts, re-apply the patch's intent onto
-upstream's current shape from its section below; do not restore an old diff.
+Every patch site in code is marked `AIROOM-PATCH(<name>)`, except these, which the section of the
+patch they belong to names where it matters:
+
+- `agent-send-interrupt`: the `--behavior` help text in `cli/src/commands/agent/send.ts` and the
+  `send_agent_prompt` tool summary in `tools/paseo-tools.ts`.
+- `agent-message-raw-body`: the `body` and `encoding` lines of `formatAgentMessage`
+  (`agent-messages/envelope.ts`). The escape helper and the parser are marked.
+- `wakeup-each`: the `FinishSubscriptionPair` type in `finish-subscriptions/index.ts`.
+- `codex-foreground-release`: the optional `releaseForegroundTurn` in `agent-sdk-types.ts` and
+  its forward in `provider-registry.ts`'s `wrapSessionProvider`.
+- `compact-reserves-turn`: `flushRootTurnAnnouncementWaiters` in `codex-app-server-agent.ts`.
+- Imports a marked test needs, in `mcp-server.test.ts` and `codex-app-server-agent.test.ts`, and
+  `detached-arg`'s tests in `mcp-parity.e2e.test.ts` (`createCanonicalChildAgent` and the two-row
+  table).
+- The fork guards of _Where the tests live_.
+
+Test rows a patch adds to an upstream suite are named in its section, and fork-only test files
+open with `AIROOM-PATCH coverage (<name>)`. When a hunk conflicts, re-apply the patch's intent
+onto upstream's current shape from its section below; do not restore an old diff. Find the
+unmarked sites by walking `git diff <previous target> HEAD -- packages/` hunk by hunk, not by the
+markers.
 
 ## Current upstream sync
 
 `airoom/patches` carries upstream tag `v0.18.1` (commit
 `57bdc689cc2db3b310e3588cf535137114a317d4`, tag object `d3f4161cb60f5eda671e9f7ab6063aed351d8948`),
-merged by its OID. The gate admitted it by the release-tag path after five literal paths joined
-the release-metadata list: `fastlane/metadata/android/en-US/changelogs/18001{1,2,3,4}.txt` and
-`packages/react-native-enriched-markdown/package.json`, the new workspace the 0.18.1 cut adds to
-the version pins. `git cherry` marks two commits of the tag `+`: `062fd4d5a` (both changelogs)
-and the cut `57bdc689c`, whose only new files are those five. The previous sync's pinned target
-was `v0.17.3` (`dd7c0499a8c311fae7b3244722a64d73cc178e4a`); `git merge-base HEAD <target>` was
-`ec22b8265924164c7deb749e2d3b6c9c425f6d74`. The merge conflicted in 22 files:
+merged by its OID. The gate admits it by the release-tag path: `git cherry` marks two commits of
+the tag `+`, `062fd4d5a` (both changelogs) and the cut `57bdc689c`, whose only new files are the
+five release-metadata paths the gate lists for v0.18.1. The next sync's `PREVIOUS_TARGET` is this
+commit.
 
-| File                                                                                                                | Resolution                                                                                |
-| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| both changelogs, `nix/npm-deps.hash`, `package-lock.json`, the root, `plugins/` and eleven workspace `package.json` | upstream's blob; release bookkeeping of the two cuts                                      |
-| `agent/finish-subscriptions/index.ts`, `internal/observation-buffer.ts`, `internal/json-store.ts`                   | `wakeup-each` adapted onto #10864's follow (its section, _Upstream at v0.18_)             |
-| `agent/agent-manager.ts`, one hunk                                                                                  | #10928's restore try/catch, with `wakeup-each`'s `withoutCreatorMark` on its record patch |
-| `agent/mcp-server.test.ts`                                                                                          | #10558's appended describe beside the fork's                                              |
+One behaviour is upstream's, not the fork's: an urgent slash command beside messages still in
+their quiet window, sent to a closed agent that is not archived, runs alone ahead of them.
 
-After this sync `git diff <target> --` the 17 bookkeeping files is empty. Retired by this sync:
-`archived-out-of-band-declines`, whose _Retire when_ #10611 meets: `findOutOfBandRecipient`
-declines an archived recipient before any load. `AgentManager.offerOutOfBand` and its two
-wirings are gone; upstream's own local `offerOutOfBand` in `agent-messages/delivery.ts` is the
-only code that still carries the name. Its rows #10611 does not cover stay: the omitted local
-row and the remote table as `agent-send-interrupt`'s, and the slash-command row as a guard of
-upstream behaviour (_Where the tests live_). One behaviour returns to upstream's: an urgent slash
-command beside messages still in their quiet window, sent to a closed agent that is not
-archived, runs alone ahead of them. The other twelve carry over, `wakeup-each` adapted.
-
-`COMPAT(detachedCreate)` in `agent/create-agent/intent.ts` says "remove after 2027-01-17". A
-target past that date may delete the legacy path `detached-arg` adapts; read it first.
+Two tags say "remove after 2027-01-17": `COMPAT(detachedCreate)` in `agent/create-agent/intent.ts`
+and `COMPAT(nestedCreateAgentPlacement)` in `agent/tools/paseo-tools.ts`, upstream's only route to
+an agent-scoped detached create. A target past that date may delete either; read both before the
+merge, and see `detached-arg` for what it must do first.
 
 ## The patches
 
-| Patch                                                                       | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                   |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`wakeup-each`](#wakeup-each)                                               | a caller hears every finish of a child it owns or created, once each, across restarts         | issue [#6346](https://github.com/getpaseo/paseo/issues/6346) (fix described there), Discussion [#4669](https://github.com/getpaseo/paseo/discussions/4669), issue [#11277](https://github.com/getpaseo/paseo/issues/11277) |
-| [`detached-arg`](#detached-arg)                                             | the advertised `create_agent` schema can ask for a detached child                             | Discussion [#4670](https://github.com/getpaseo/paseo/discussions/4670)                                                                                                                                                     |
-| [`native-tools-injection-independent`](#native-tools-injection-independent) | native Paseo tools survive MCP injection being off                                            | Discussion [#4671](https://github.com/getpaseo/paseo/discussions/4671)                                                                                                                                                     |
-| [The Codex foreground cluster](#the-codex-foreground-cluster)               | a Codex session's foreground slot is released on every path that ends its turn (five patches) | issue [#3256](https://github.com/getpaseo/paseo/issues/3256) (the fixes described there); PR [#4041](https://github.com/getpaseo/paseo/pull/4041) open                                                                     |
-| [`pi-capture-rejection-observed`](#pi-capture-rejection-observed)           | a pi capture prompt that fails cannot crash the daemon worker                                 | not opened                                                                                                                                                                                                                 |
-| [`agent-message-raw-body`](#agent-message-raw-body)                         | the receiving model gets an agent sender's bytes, not their XML-escaped form                  | PR [#7523](https://github.com/getpaseo/paseo/pull/7523), issue [#7520](https://github.com/getpaseo/paseo/issues/7520)                                                                                                      |
-| [`agent-send-interrupt`](#agent-send-interrupt)                             | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                     |
-| [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521)                                                                                                      |
-| [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278)                                                                                                                                                             |
+| Patch                                                                       | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`wakeup-each`](#wakeup-each)                                               | a caller hears every finish of a child it owns or created, once each, across restarts         | Discussion [#4669](https://github.com/getpaseo/paseo/discussions/4669) and [its comment](https://github.com/getpaseo/paseo/discussions/4669#discussioncomment-19998841); issues [#6346](https://github.com/getpaseo/paseo/issues/6346) and [#11277](https://github.com/getpaseo/paseo/issues/11277), both closed |
+| [`detached-arg`](#detached-arg)                                             | the advertised `create_agent` schema can ask for a detached child                             | Discussion [#4670](https://github.com/getpaseo/paseo/discussions/4670)                                                                                                                                                                                                                                           |
+| [`native-tools-injection-independent`](#native-tools-injection-independent) | native Paseo tools survive MCP injection being off                                            | Discussion [#4671](https://github.com/getpaseo/paseo/discussions/4671)                                                                                                                                                                                                                                           |
+| [`codex-foreground-release`](#codex-foreground-release)                     | a Codex session's foreground slot is released on every path that ends its turn                | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), open; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed                                                                                                           |
+| [`pi-capture-rejection-observed`](#pi-capture-rejection-observed)           | a pi capture or rewind prompt that fails cannot crash the daemon worker                       | issue [#11315](https://github.com/getpaseo/paseo/issues/11315), open                                                                                                                                                                                                                                             |
+| [`agent-message-raw-body`](#agent-message-raw-body)                         | the receiving model gets an agent sender's bytes, not their XML-escaped form                  | PR [#7523](https://github.com/getpaseo/paseo/pull/7523), issue [#7520](https://github.com/getpaseo/paseo/issues/7520), both open                                                                                                                                                                                 |
+| [`agent-send-interrupt`](#agent-send-interrupt)                             | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                                                                                           |
+| [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
+| [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-The Codex foreground cluster is five patches: `replace-awaits-teardown`, `dead-run-settles`,
-`interrupt-releases-foreground`, `dispose-releases-foreground` and
-`force-cancel-releases-foreground`, thirteen patches in all.
+Nine patches, 188 marker sites.
 
 ## Where the tests live
 
 A patch's tests sit in a fork-only `.airoom.test.ts` file where upstream owns the file beside the
-code, so the upstream file stays upstream's and never conflicts on merge:
-`native-tools-gate.airoom.test.ts`,
-`agent-message-raw-body.airoom.test.ts`, `finish-subscriptions/finish-subscriptions.airoom.test.ts`,
-`finish-subscriptions/internal/observation-stream.airoom.test.ts`,
-`host-operations/index.airoom.test.ts`,
-`providers/claude/agent.interrupted-turn-tasks.airoom.test.ts` and, in the CLI package,
-`commands/agent/send.airoom.test.ts`. The other patches extend upstream's own suites, beside the
-cases they change. Every patch test fails under at least one mutant of its patch's lines, and
-together they kill every such mutant an earlier, larger set of tests killed. Each fork guard
-listed next fails instead under a mutant of the upstream behaviour it guards.
+code, so the upstream file stays upstream's and never conflicts on merge. The other patches
+extend upstream's own suites, beside the cases they change. Each section's _Tests_ names its
+files and rows; the `vt` list under _Sync procedure_ runs them. Every patch test fails under at
+least one mutant of its patch's lines, and together they kill every such mutant an earlier,
+larger set of tests killed. Each fork guard listed next fails instead under a mutant of the
+upstream behaviour it guards.
 
-Six fork tests or groups guard upstream behaviour this fork depends on and no upstream test
-guards. Each leaves when upstream adds an equivalent. (`agent-messages/delivery.airoom.test.ts`
-left with the v0.17.3 sync: #10404 deliberately orders what it asserted apart, a steer or
-interrupt carrying the messages queued before it, and upstream's `delivery.test.ts` and
-`mcp-server.test.ts` guard the new order.)
+Four fork tests or groups guard upstream behaviour this fork depends on and no upstream test
+guards. Each leaves when upstream adds an equivalent.
 
 - `schedule/service.test.ts`, `refuses a manual run while a scheduled claim is in flight`:
   the reservation of a schedule before its claim. With the reservation moved after the claim,
   no other test fails.
-- `providers/acp-agent.test.ts`, `purpose: history releases the child process after loadSession
-replay, and close() afterward is a no-op`: an ACP history read releases its process once.
 - `create-agent/create.airoom.test.ts`, its two rows: the create path registers its finish
   subscription pending before the first prompt's dispatch, rejects it when that prompt fails
-  and accepts it only after dispatch. The rows drive an injected `FinishSubscriptions`;
-  they stayed from the retired `detached-wakeup` patch, whose fix upstream carries (#7528).
+  and accepts it only after dispatch. The rows drive an injected `FinishSubscriptions`.
 - `mcp-server.test.ts`, `excludes an archived agent that is also live from list_agents`: an
   archived agent resumed into memory for a history read stays out of a default
-  `list_agents`. It stayed from the retired `archived-live-list` patch, whose fix upstream
-  carries (#7532: `AgentDirectory` filters again after projection). v0.17 reads stored records
-  through `listActive`, so its fixture offers the archived record there.
-- `mcp-parity.e2e.test.ts`, six finish-notification rows whose assertions this fork adapted:
-  at `v0.14.0` they fail unpatched, because #7370 added the sending host's `serverId` to a
-  notice's source and the assertions predate it. Upstream CI does not run this file, so the
-  failure went unnoticed. Each now asserts the test daemon's exact `serverId`, with a comment
-  naming this. They guard the create path's registration (detached and parented children), a
-  notice on Stop and on Reload, and a notice after `send_agent_prompt`:
-  - `create_agent 'detached' (reparent=false) sends 1 finish notification(s)`
-  - `create_agent 'subagent' (reparent=false) sends 1 finish notification(s)`
-  - `Stop tells the parent that a watched child was canceled`
-  - `Reload tells the parent that a watched child was canceled`
-  - `a watched child still reports 'finished' after send_agent_prompt`
-  - `a watched child still reports 'errored' after send_agent_prompt`
-
+  `list_agents`. Its fixture offers the archived record through `listActive`, where v0.17 and
+  later read stored records.
 - `mcp-server.test.ts`, `an agent's slash command to a closed agent runs out of band after the
 agent loads, and starts no turn`: an urgent command to a closed agent that is not archived
-  loads it and runs out of band. It stayed from the retired `archived-out-of-band-declines`;
-  #10611's rows send to archived agents only.
+  loads it and runs out of band; #10611's rows send to archived agents only.
 
-  A seventh test in `mcp-parity.e2e.test.ts`, `list_providers returns providers`, also fails at `v0.14.0`
-  unpatched: it times out at 30 s on the room's host. It is upstream's and left as it is.
-
-Two patch files are end-to-end suites. Upstream CI does not run `agent-mcp.e2e.test.ts` or
-`mcp-parity.e2e.test.ts` (the server's `test:integration` list names neither), so a sync runs
-them by hand (`agent-mcp.e2e.test.ts` carries no patch now, but its offline MCP cases guard the
-agent MCP route); `connected-hosts/hosts.e2e.test.ts` is in that list and carries adapted
-assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
+Upstream CI does not run `agent-mcp.e2e.test.ts` or `mcp-parity.e2e.test.ts` (the server's
+`test:integration` list names neither), so a sync runs them by hand. `agent-mcp.e2e.test.ts`
+carries no patch, but its offline MCP cases guard the agent MCP route. `mcp-parity.e2e.test.ts`
+carries `detached-arg`'s rows; its `list_providers returns providers` timed out at 30 s on the
+room's host at v0.14.0 and is upstream's. `connected-hosts/hosts.e2e.test.ts` is in that list and
+carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync procedure`.
 
 ## wakeup-each
 
@@ -247,7 +218,7 @@ assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
     a consumed streamed terminal then leaves the slot empty, and a re-armed watch would deliver
     the baseline as a second finish, while a queued work change, which upstream lets block the
     baseline, is no turn end.
-  - **Pending work** (rule 6 of the v0.18 adaptation): a watch that waits for a turn and holds
+  - **Pending work:** a watch that waits for a turn and holds
     no outcome (`watch.awaiting`) is left out of `delegations`, so it counts neither in
     `hasPendingForCaller` (a re-armed watch does not pin its caller, or through the family walk
     the caller's parent, against idle-runtime cleanup) nor in `awaitsDelegates` (a Lead whose
@@ -288,53 +259,58 @@ assertions and fork rows, and a sync runs it by hand too. See `Sync procedure`.
   that host's label edits can move it, and a create made on that host writes none. The
   shutdown order in `bootstrap.ts` (watches close before message delivery) stays upstream's:
   delivery throws once closed, and finish notices go through it.
-- **Re-applying:** read `index.ts`'s `run` and `step`, the buffer and the store schema against
-  the shape check under _Sync procedure_. A record upstream wrote has no `awaitingTurn` and
-  delivers its first terminal; a rollback to upstream drops the field on load, and every record
-  this patch re-armed then delivers the child's stored state once.
+- **Re-applying:** a record upstream wrote has no `awaitingTurn` and delivers its first terminal;
+  a rollback to upstream drops the field on load, and every record this patch re-armed then
+  delivers the child's stored state once. The store schema carries `awaitingTurn` beside
+  upstream's `followingSince`. The shape check under _Sync procedure_ prints the lines to read;
+  read the control flow around them for this shape:
+  - the gate hook sits in `observeState` before the `turn_started` early return and fires on a
+    running snapshot or a `turn_started` with a `turnId`, never on an `initializing` snapshot or
+    the synthetic open alone;
+  - the buffer keeps a queue, not one slot, and a `workChanged` entry never takes a turn's stamp;
+  - `run` starts the gate waiting only when every captured record awaits, drops a gated terminal
+    of a child that is not archived unless the cycle follows, passes `following` a serialized,
+    abort-checked store, re-arms on a delivered `finished`, limit notice or not-archived
+    `was closed` of an `owned` child (parent label or creator mark, read from the child as it
+    stands through `state()`, before the notice and again once it is taken) through `serialize`
+    with an abort check first, clearing `followingSince` and starting a fresh follow, and removes
+    on every other outcome;
+  - `delegations` skips `watch.awaiting`;
+  - `create.ts` and the routed create write the creator mark, and `agent-manager.ts`'s three label
+    patches pass through `withoutCreatorMark`;
+  - `cancel` runs inside `serialize`, and `send_agent_prompt` calls it, local and routed, for
+    `notifyOnFinish: false`;
+  - `bootstrap.ts` passes `childArchived` and still closes the finish subscriptions before
+    message delivery.
 - **Retire when:** upstream re-arms a watch for a child its caller owns, or otherwise reports
-  every later finish of such a child to its caller; issue
-  [#11277](https://github.com/getpaseo/paseo/issues/11277) asks for it and is open. Until then each sync re-conflicts on
-  `index.ts`'s `run`, the buffer and the store schema.
-- **Upstream at v0.15:** `83ed52669` (#8127) resumes a child that was running at shutdown with
-  "Resume working." instead of storing it `closed`, and #8619 makes that opt-in
-  (`agents.resumeOnStartup`, default off). With recovery off, a start repairs `running` records
-  to `closed` and sends nothing; the mid-turn rule above tells a caller its child was cut off.
-  With recovery on, the observer waits for the resume's dispatch (`waitForResume` in
-  `internal/observation.ts`, wired in `bootstrap.ts` beside `childArchived`), a running snapshot
-  opens the gate, and the resumed finish is delivered and re-arms, so the store keeps one record
-  with `awaitingTurn: true` where upstream's is empty.
-- **Upstream at v0.17:** #9757 makes the observer wait for a queued follow-up's dispatch before
-  it reads a terminal, and lets a permission checkpoint through while that follow-up is still
-  pending. #10483 enqueues every notice as `queue`. Both stay as upstream wrote them.
-- **Upstream at v0.18:** #10864 adds the follow above, `PendingWork`, the `message` notice and
-  `followingSince`. The v0.18.1 sync merged it by taking upstream's `run`/`step` and
-  `following.ts` and layering the gate, the re-arm, the queue, the store field, the cancel and
-  the `delegations` filter onto it (the plan's rules 1 to 9), with the limit's reading of the
-  child, its kept read and its notice text (_The limit_, above). The store schema carries both
-  fields, so a record this patch wrote at v0.17 loads as a waiting watch and the cutover sends no
-  stale notice.
+  every later finish of such a child to its caller. Issues
+  [#6346](https://github.com/getpaseo/paseo/issues/6346) and
+  [#11277](https://github.com/getpaseo/paseo/issues/11277) asked for it and are closed (#11277
+  by the bot on 2026-11-29: ideas go to Discussions); Discussion
+  [#4669](https://github.com/getpaseo/paseo/discussions/4669) and
+  [its comment](https://github.com/getpaseo/paseo/discussions/4669#discussioncomment-19998841)
+  are the open place. Until then each sync re-conflicts on `index.ts`'s `run`, the buffer and
+  the store schema.
+- **With `agents.resumeOnStartup`:** off (the default), a start repairs `running` records to
+  `closed` and sends nothing; the mid-turn rule above tells a caller its child was cut off. On,
+  the observer waits for the resume's dispatch (`waitForResume` in `internal/observation.ts`,
+  wired in `bootstrap.ts` beside `childArchived`), a running snapshot opens the gate, and the
+  resumed finish is delivered and re-arms, so the store keeps one record with `awaitingTurn: true`
+  where upstream's is empty.
 - **History loads:** a timeline fetch that loads a stored, acknowledged child leaves its record
   awaiting, so a crash restart afterwards sends nothing.
 - **Tests:** `finish-subscriptions.airoom.test.ts` drives `createFinishSubscriptions` on the real
-  JSON store through the real `openFinishObservation` over a child fake that publishes what
-  the local observer does: every finish of an owned child, the agent-prompted cut-off across a
-  crash and a graceful stop, a history load followed by a crash restart, a stored child loaded
-  to run a prompt, a repeated completion queued behind the acknowledged finish while a later
-  turn is pending, two finishes inside one acknowledgement window (K9), a rejected gate-open
-  write followed by a mid-turn close and recovery, two root seats watching each other, a cancel
-  while a notice awaits acknowledgement and while a re-arm write is in flight, a remote child
-  whose creator mark names the caller on this host or on the child's, a `was closed` of a
-  followed child, a work change inside a turn after a re-arm, and a Lead whose only watch waits
-  on an idle Worker, a finish while the follow-limit notice awaits acknowledgement, a watch
-  recovered while following a running child its caller owns and one it does not own, at the
-  limit, and the text of a limit notice whose watch re-arms and of one whose watch ends;
-  `internal/observation-stream.airoom.test.ts` drives the gate signal and the
-  queue on the `Host` fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`,
-  drives the send tool; `finish notices for a child the caller created` drives `create_agent`,
-  `send_agent_prompt` and `update_agent` on one daemon (the mark kept through a label edit, a
-  reparent, a detach, another agent's send and an import's unarchive, and the mark a routed
-  create writes).
+  JSON store through the real `openFinishObservation` over a child fake that publishes what the
+  local observer does; its titles name each scenario (the cut-off across a crash and a graceful
+  stop, a history load followed by a crash restart, two finishes inside one acknowledgement window,
+  a rejected gate-open write, two root seats watching each other, a cancel while a notice awaits
+  acknowledgement or a re-arm write is in flight, a remote child's creator mark, a watch recovered
+  while following, the text of a limit notice that re-arms and of one that ends).
+  `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
+  fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool;
+  `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
+  `update_agent` on one daemon (the mark kept through a label edit, a reparent, a detach, another
+  agent's send and an import's unarchive, and the mark a routed create writes).
 - **Adapted upstream rows:** each row that expects the one-shot behaviour of a child its caller
   owns is adapted in place with a comment naming the patch, and each #10864 row adapted for the
   re-arm has an unowned control beside it that keeps upstream's silence:
@@ -386,10 +362,24 @@ new turn instead of stale closure`.
 - **No `.default(false)`:** a default injects `detached` into every parsed call, and the
   legacy schema is `.strict()`, so legacy placements would fail on the unrecognized key. Keep
   the field `.optional()` and coalesce at the read site.
-- **Retire when:** upstream owns canonical detached creation. If `COMPAT(detachedCreate)` is
-  removed or rewritten first, adapt this patch so `detached: true` still creates a parentless
-  agent.
-- **Tests:** `mcp-parity.e2e.test.ts`, a two-row table beside the legacy-shape test.
+- **How a parentless create happens today:** the canonical branch's `detached` travels as
+  `resolvedArgs.detached` to `create.ts`, which passes it as `legacyDetached` to
+  `resolveCreateAgentIntent` (`create-agent/intent.ts`). With it set, `parentAgentId` is null and
+  the tagged `COMPAT(detachedCreate)` block deletes the parent label, including one injected
+  through `labels`. `create.ts` also reads it for `requireParentOwnership`. So `detached-arg`
+  depends on `COMPAT(detachedCreate)` and on nothing under
+  `COMPAT(nestedCreateAgentPlacement)`: that tag covers only the legacy `relationship` parse,
+  upstream's own route to `detached: true`.
+- **Before 2027-01-17:** if upstream removes `COMPAT(detachedCreate)` or renames `legacyDetached`,
+  the canonical branch's `detached: true` reaches an intent that keeps the caller as parent, and
+  the child is no longer parentless. The patch must then make that create parentless itself: a
+  non-COMPAT input on the intent that leaves `parentAgentId` null and strips the parent label,
+  and the `requireParentOwnership` read kept in step. If upstream removes
+  `COMPAT(nestedCreateAgentPlacement)`, the legacy parse and `.strict()` schemas go with it and
+  the canonical branch is unaffected; the `.optional()` note above becomes moot.
+- **Retire when:** upstream's advertised canonical schema can ask for a detached child.
+- **Tests:** `mcp-parity.e2e.test.ts`, a two-row table beside the legacy-shape test, through
+  `createCanonicalChildAgent`.
 
 ## native-tools-injection-independent
 
@@ -411,68 +401,98 @@ new turn instead of stale closure`.
 - **Retire when:** upstream decouples the catalog from injection; delete the marker sites and
   `native-tools-gate.ts`.
 
-## The Codex foreground cluster
+## codex-foreground-release
 
-Five patches repair one piece of state, the Codex session's single `activeForegroundTurnId`
-slot, in `providers/codex-app-server-agent.ts`, with `force-cancel-releases-foreground` also in
-`agent-manager.ts`, `agent-sdk-types.ts` and `provider-registry.ts`. Every release goes through
-one keyed `releaseForegroundTurn(turnId)`, which clears the slot only for the turn that owns it
-and wakes every `startTurn` waiting on it.
-
-- **`replace-awaits-teardown`:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` for a
-  held slot to clear before refusing. A replace reaches `startTurn` milliseconds before the
-  interrupted turn's teardown clears the slot, because the manager's force-cancel settles its
-  run record first. Every site that clears the slot flushes the waiters; a waiter that times
-  out removes itself.
-- **`dead-run-settles`:** `interrupt()` resolves instead of throwing when Codex accepted
-  `turn/start` but never identified the turn, matching the Claude and ACP providers. A throw
-  leaves the manager reading the cancel as unacknowledged, so it refuses every later stop and
-  replace.
-- **`interrupt-releases-foreground`:** that no-op branch releases the slot it sampled, because
-  no turn-end event will ever arrive for an unidentified turn; an already-idle interrupt
-  releases through the same keyed path.
-- **`dispose-releases-foreground`:** `disposeClient()` emits `turn_failed` and releases the
-  slot. A failed reconnect disposes the client, and a slot held past that refuses every later
-  `startTurn`.
-- **`force-cancel-releases-foreground`:** after its force-cancel, `cancelAgentRunNow` calls the
-  session's optional `releaseForegroundTurn(runTurnId)` before awaiting settlement, because the
-  force-cancel settles only the manager's record. The registry facade forwards the method:
-  `wrapSessionProvider` enumerates the session surface by hand, so a method it does not
-  forward never runs.
-- **Upstream at v0.17:** #9931 adds a pending-start handshake (`pendingForegroundStart`): an
-  `interrupt()` that arrives while `startTurn` is still preparing marks the start cancelled and
-  waits for it. The teardown wait tracks `activeForegroundTurnId` only, so a second start that
-  overlaps one in flight still refuses, as upstream's does. #7525's interrupted-turn cleanup
-  sits in the same `interrupt()`. The merge keeps the fork's split of `interrupt()` into
-  `interruptWithoutIdentifiedTurn` and `interruptIdentifiedTurn`, with #7525's sweep inside the
-  second.
-- **Retire when:** upstream's runtime reconciliation (#4041) replaces the provider runtime
-  after a forced settlement; re-evaluate `force-cancel-releases-foreground` and
-  `replace-awaits-teardown` first. The other three stay until a focused fix lands.
-- **Tests:** in upstream's `codex-app-server-agent.test.ts` and `agent-manager.test.ts`,
-  beside the cases they extend, and `provider-registry-wrap.test.ts` for the forward.
+- **What:** the Codex session's single `activeForegroundTurnId` slot
+  (`providers/codex-app-server-agent.ts`, with `agent-manager.ts`, `agent-sdk-types.ts` and
+  `provider-registry.ts`) is released on every path that ends a foreground turn. Every release
+  goes through one keyed `releaseForegroundTurn(turnId)`, which clears the slot only for the turn
+  that owns it, wakes every `startTurn` waiting on it and resolves the pending turn
+  identification. The fixes:
+  - **Teardown wait:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` for a held slot to
+    clear before refusing. A replace reaches `startTurn` milliseconds before the interrupted
+    turn's teardown clears the slot, because the manager's force-cancel settles its run record
+    first. Every site that clears the slot flushes the waiters; a waiter that times out removes
+    itself.
+  - **Interrupt:** `interrupt()` splits into `interruptWithoutIdentifiedTurn` and
+    `interruptIdentifiedTurn`. The first resolves instead of throwing, matching the Claude and ACP
+    providers, and releases the slot it sampled; a throw leaves the manager reading the cancel as
+    unacknowledged, so it refuses every later stop and replace. The second releases through the
+    keyed path when Codex reports the turn already idle. #7525's interrupted-turn cleanup sweep
+    sits inside it.
+  - **Dispose:** `disposeClient()` emits `turn_failed` and releases the slot. A failed reconnect
+    disposes the client, and a slot held past that refuses every later `startTurn`.
+  - **Force-cancel:** after its force-cancel, `cancelAgentRunNow` calls the session's optional
+    `releaseForegroundTurn(runTurnId)` before awaiting settlement, because the force-cancel
+    settles only the manager's record. The registry facade forwards the method:
+    `wrapSessionProvider` enumerates the session surface by hand, so a method it does not forward
+    never runs.
+- **One section:** the fixes cannot retire one at a time. Interrupt, dispose and force-cancel all
+  release through `releaseForegroundTurn`, which flushes the waiters the teardown wait adds.
+  Without the wait the flushes wake nothing; without the releases the wait times out against a
+  turn that never ends.
+- **Known limits:** a turn Codex accepted (`turn/start` answered) but never announced
+  (`turn/started`) is not released. `interrupt()` first awaits
+  `pendingForegroundTurnIdentification.promise` while the foreground turn has no `currentTurnId`
+  (upstream's wait); nothing bounds it, since `TURN_START_TIMEOUT_MS` covers only the `turn/start`
+  response. `AgentManager.interruptSession` times out after `interruptSessionMs`, reads the
+  interrupt as not acknowledged, and `cancelAgentRunNow` returns `refused` (unless the run settled meanwhile) before the force-cancel
+  and its release. Stop, replace and reload refuse, and `startTurn` refuses once its wait runs
+  out. The slot clears when the turn ends (`turn/completed` or a failure), the client is
+  disposed, or the session closes. `interruptWithoutIdentifiedTurn`'s release runs only after
+  another path has resolved the identification with null, and each such path in code also
+  clears the slot or hands it to a newer turn, which the keyed release leaves alone; no real
+  sequence found leaves the sampled slot held there. What holds: the teardown wait, the keyed
+  release, the dispose release, and the force-cancel after an acknowledged interrupt, such as an
+  identified turn whose run does not settle in time. Issue
+  [#11316](https://github.com/getpaseo/paseo/issues/11316) reports the unidentified-turn wait and
+  the force-cancel slot on `main`; it does not cover `disposeClient`.
+- **Merge shape:** #9931's pending-start handshake (`pendingForegroundStart`) makes an
+  `interrupt()` that arrives while `startTurn` is still preparing mark the start cancelled and
+  wait for it. The teardown wait tracks `activeForegroundTurnId` only, so a second start that
+  overlaps one in flight still refuses, as upstream's does. #11152 (ACP, merged after v0.18.1)
+  changes `agent-manager.ts` and its tests: read it against `cancelAgentRunNow` at the next sync.
+- **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel, a
+  disposed client and an interrupt of an accepted turn it never identified, and a replace waits
+  for the teardown. Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
+  [#4041](https://github.com/getpaseo/paseo/pull/4041) closed on 2026-11-28 through #11152, which
+  fixes ACP only, so Codex still needs this patch; retire the five fixes together.
+- **Tests:** upstream's `codex-app-server-agent.test.ts`, describe `Codex foreground teardown wait
+(replace path)` (each way the slot clears wakes a queued `startTurn`; a never-ending turn is
+  refused with no waiter kept; a refused `turn/start` frees it), `releases the foreground slot
+when the client is disposed`, and beside the interrupt rows `releases the foreground slot when
+no turn was ever identified`, `keeps the foreground slot when the turn was identified` and
+  `leaves the foreground slot to a newer turn that raced into it`; `agent-manager.test.ts`,
+  `cancelAgentRun force-cancel releases the session's foreground slot`; and
+  `provider-registry-wrap.test.ts` for the forward. The row `releases the foreground slot when no
+turn was ever identified` sets the slot with no pending identification, a state `startTurn`
+  never produces; the real sequence is `acknowledges interruption when the accepted turn
+terminates before identification`, where the turn ends.
 
 ## pi-capture-rejection-observed
 
-- **What:** `requestEntryCapture` (`providers/pi/agent.ts`) attaches a no-op `catch` to the
-  pending capture result before it sends the capture prompt.
-- **Why:** the function starts waiting for the extension result, then awaits
+- **What:** `waitForExtensionResult` (`providers/pi/agent.ts`) attaches a no-op `catch` to the
+  pending extension result before it returns it. Its two callers are `requestEntryCapture`
+  (history reads and rewind's capture) and `runPiTreeExtensionCommand` (rewind's `navigateTree`).
+- **Why:** each caller starts waiting for the extension result, then awaits
   `runtimeSession.prompt`, and awaits the result only after that. When the prompt rejects,
   nothing awaits the pending result. `close()` rejects it then, and a history read's `finally`
   calls `close()` (#8554), and so does the extension timeout. The daemon worker treats an
   unhandled rejection as fatal: it logs "Unhandled promise rejection — daemon crashing" and
   exits (`daemon-worker.ts`), taking every seat's runtime with it. The `catch` observes the
   rejection, and the `await` that follows still throws when it is reached.
-- **History:** the observer was part of `history-purpose-provider-contract`, which released a
-  history-purpose pi runtime after its first read. Upstream's #8554 does that release itself
-  (`streamHistory`'s `finally`, with `closeAfterHistory`). The v0.17.3 sync retired the release,
-  its replay cache and its option plumbing for upstream's, and kept this one site.
-- **Tests:** `providers/pi/agent.test.ts`, `a capture prompt that rejects before a history read
-leaves no unhandled rejection when the runtime closes`. It drives a history-purpose resume
-  whose capture prompt rejects, and asserts that the read rejects, that upstream's `finally`
-  closed the runtime once, and that no `unhandledRejection` reached the process.
-- **Retire when:** upstream observes the pending capture result, or reads pi history without a
-  runtime (PR [#4473](https://github.com/getpaseo/paseo/pull/4473), open).
+- **Tests:** `providers/pi/agent.test.ts`, describe `PiRpcAgentSession entry capture rejection`:
+  `a capture prompt that rejects before a history read leaves no unhandled rejection when the
+runtime closes` drives a history-purpose resume whose capture prompt rejects, and asserts that
+  the read rejects, that upstream's `finally` closed the runtime once, and that no
+  `unhandledRejection` reached the process; `a tree navigation prompt that rejects during a
+rewind leaves no unhandled rejection when the runtime closes` does the same for rewind's
+  `navigateTree`.
+- **Retire when:** upstream observes the pending result in `waitForExtensionResult`, or awaits it
+  before the prompt in both callers. Issue
+  [#11315](https://github.com/getpaseo/paseo/issues/11315) reports it, open. PR
+  [#4473](https://github.com/getpaseo/paseo/pull/4473) (open) reads pi history without a runtime,
+  which retires only the history-read caller; rewind's still needs the observer.
 
 ## agent-message-raw-body
 
@@ -642,8 +662,12 @@ out-of-band Codex compaction`: the real Codex session against the fake app-serve
   batch delivered once.
 - **Retire when:** upstream keeps a waiting batch that a running compaction refuses: it counts
   the compaction as a run from the command's acceptance, or retries a `turn/start` the
-  compaction refused once the compaction ends; issue
-  [#11278](https://github.com/getpaseo/paseo/issues/11278) asks for it and is open.
+  compaction refused once the compaction ends. Issue
+  [#11278](https://github.com/getpaseo/paseo/issues/11278) asks for it; it is open, labelled p1
+  and needs-maintainer. The bot reproduced the loss on v0.18.1 and on `main` only when it delayed
+  Codex's turn notifications by 1.5 s; with normal timing on `main`, compaction finished and both
+  messages arrived. It leaves open how Paseo tracks an accepted compaction before Codex announces
+  its turn, and what Stop does in that interval.
 
 ## Sync procedure
 
@@ -745,29 +769,20 @@ git grep -l 'AIROOM-PATCH' HEAD -- packages/ | sed 's|^[^:]*:||' | sort > /tmp/m
 comm -23 /tmp/set-a.txt /tmp/marked.txt
 ```
 
-The gate admits a `main` commit, or a release tag whose own commits are cherry-picks of
-`main` or release bookkeeping. Upstream cuts a release tag from `main` plus cherry-picks and
-release commits, so a tag is often not an ancestor of `main`. A tag is admitted only when it
-peels to `UPSTREAM_OID`, `base..UPSTREAM_OID` holds no merge commit, and every commit
-`git cherry` marks `+` (no patch-equivalent on `main`) touches only two path classes: the
-release metadata, as literal paths (both changelogs, the Android changelogs of v0.14.0,
-v0.15.0, v0.17.3 and v0.18.1, `nix/npm-deps.hash`, the root `package.json` and
-`package-lock.json`, `plugins/package.json` and each workspace `package.json`), and anything under `.github/workflows/`, none of which ships in the daemon
-build. Otherwise it refuses, naming the commit and path it stopped on. A later `main` that
-rewrites a cherry-pick's patch turns that commit `+`, and it is refused unless its paths are
-on the list.
-
-The list admits a path, not its content: read each `+` commit's diff before the merge, and
-record that read in the fork PR. A release cut changes only `version` and the `@getpaseo/*`
-pins; a changelog commit changes only release notes. A new release can add an Android
-changelog path; adding it is an edit to the gate, made after that read.
+The gate admits a `main` commit, or a release tag whose own commits are cherry-picks of `main`
+or release bookkeeping: upstream cuts a tag from `main` plus cherry-picks and release commits, so
+a tag is often not an ancestor of `main`. The release-metadata list is literal paths, so a new
+Android changelog or workspace `package.json` is an edit to the gate. The list admits a path, not
+its content: read each `+` commit's diff before the merge, and record that read in the fork PR. A
+release cut changes only `version` and the `@getpaseo/*` pins; a changelog commit changes only
+release notes. A later `main` that rewrites a cherry-pick's patch turns that commit `+`, and it is
+refused unless its paths are on the list.
 
 A sync merges its target into the previous sync commit, whether the base was a tag or a `main`
 commit, as any merge: cherry-picks are not replayed and no base is recreated. Cherry-equivalence
-does not make that merge clean. A tag's release files and backports conflict with `main`'s own
-copies (`v0.14.0` against `main` conflicts in both changelogs, `docs/release.md`,
-`packages/app/fastlane/Fastfile` and `attachment-lightbox.tsx`, no patch involved). A conflict in
-a file outside Set B below is upstream's: take the later target's side.
+does not make that merge clean: a tag's release files and backports conflict with `main`'s own
+copies, no patch involved. A conflict in a file outside Set B below is upstream's: take the later
+target's side.
 
 Empty output from the diff means upstream changed no patch-owned file. Otherwise read
 `git log "$BASE".."$UPSTREAM_OID" -- <file>` for each: a patch may have landed, been
@@ -792,60 +807,23 @@ done
 git cat-file -p "$T:packages/server/src/server/bootstrap.ts" | grep -nE 'childArchived|finishSubscriptions\.close|agentMessages\.close'
 ```
 
-Read the control flow around the lines that prints: the gate hook sits in `observeState`
-before the `turn_started` early return and fires on a running snapshot or a `turn_started` with
-a `turnId`, never on an `initializing` snapshot or the synthetic open alone; the buffer keeps a
-queue, not one slot, and a `workChanged` entry never takes a turn's stamp; the store schema
-carries `awaitingTurn` beside upstream's `followingSince`; `run` starts the gate waiting only
-when every captured record awaits, drops a gated terminal of a child that is not archived
-unless the cycle follows, passes `following` a serialized, abort-checked store, re-arms on a
-delivered `finished`, limit notice or not-archived `was closed` of an `owned` child (parent
-label or creator mark, read from the child as it stands through `state()`, before the notice and
-again once it is taken) through `serialize` with an abort check first, clearing
-`followingSince` and starting a fresh follow, and removes on every other outcome;
-`delegations` skips `watch.awaiting`;
-`create.ts` and the routed create write the creator mark and `agent-manager.ts`'s three label
-patches pass through `withoutCreatorMark`; `cancel` runs inside `serialize` and
-`send_agent_prompt` calls it, local and routed, for `notifyOnFinish: false`; `bootstrap.ts`
-passes `childArchived` and still closes the finish subscriptions before message delivery.
+Read the control flow around the lines it prints against _Re-applying_ in `wakeup-each`.
 
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-104 wakeup-each                            3 replace-awaits-teardown
-16 interrupted-turn-tasks                  2 pi-capture-rejection-observed
-14 compact-reserves-turn                   2 interrupt-releases-foreground
- 9 agent-send-interrupt                    2 force-cancel-releases-foreground
- 6 native-tools-injection-independent      2 detached-arg
- 5 agent-message-raw-body                  1 dispose-releases-foreground
-                                           1 dead-run-settles
+104 wakeup-each
+ 30 codex-foreground-release
+ 16 interrupted-turn-tasks
+ 14 compact-reserves-turn
+  9 agent-send-interrupt
+  6 native-tools-injection-independent
+  5 agent-message-raw-body
+  2 pi-capture-rejection-observed
+  2 detached-arg
 ```
 
-167 sites under 13 names. `compact-reserves-turn`'s fourteen: seven in
-`codex-app-server-agent.ts` (the wait's constant, its waiter list, the handler's `startsTurn`,
-the wait around `thread/compact/start`, the bounded waiter, and the flushes on a root turn's
-start and end), five in `agent-manager.ts` (the import, the reservation, the release call, and
-the two methods), the handler type in `agent-sdk-types.ts`, and the test group's header. `agent-send-interrupt`'s nine: the CLI sender, the remote sender, the
-agent schema and the agent enqueue in `paseo-tools.ts`, four in `mcp-server.test.ts` (the
-behaviour matrix, the idle-guidance row, the queued-dispatch acknowledgement fixture, and the
-omitted send to an archived agent), and the remote table in `connected-hosts/hosts.e2e.test.ts`.
-`pi-capture-rejection-observed`'s two: the `catch` in `pi/agent.ts` and its row in
-`pi/agent.test.ts`.
-
-`wakeup-each`'s 104 sites: 74 in `agent/finish-subscriptions/` (43 in `index.ts`, 12 in the buffer,
-5 in the stream, 1 in `internal/observation.ts` (the local `current`), 1 in the store, 2 in
-`internal/notification.ts`, both fork test files' headers
-and 8 in the adapted upstream rows of `finish-subscriptions.test.ts`), one in `agent/creator-mark.ts`, four in
-`agent-manager.ts` (the import and its three label patches), two in `create-agent/create.ts` (an import and the mark's write), five in `host-operations/index.ts`
-(an import, the mark's write, `HostObservation`'s `current`, the remote read and its
-pass-through in the resolver), two in
-`tools/paseo-tools.ts` (the local and the routed cancel), one in `bootstrap.ts`, eight in
-`mcp-server.test.ts` (its `notifyOnFinish false` group, its creator group, the three adapted
-`create_agent MCP tool` rows, and the adapted #10864 row with its unowned control and fixture
-line), two in `connected-hosts/hosts.e2e.test.ts` (its adapted rows), two in
-`daemon-e2e/daemon-restart-resume.e2e.test.ts` (the second- and third-start assertions of its
-adapted rows) and three in the app's browser e2e (two in `subagent-origin-pane.spec.ts`, one in
-`e2e/support/helpers/subagents.ts`).
+188 sites under 9 names.
 
 Then merge and verify:
 
@@ -912,7 +890,6 @@ vt src/server/agent/providers/codex-app-server-agent.test.ts
 vt src/server/agent/providers/codex-interrupted-turn-terminals.test.ts
 vt src/server/agent/providers/claude/agent.test.ts
 vt src/server/agent/providers/pi/agent.test.ts
-vt src/server/agent/providers/acp-agent.test.ts
 vt src/server/schedule/service.test.ts
 vt src/server/bootstrap.smoke.test.ts
 # The scope of agent-send-interrupt: upstream's raw-RPC, CLI, client and protocol guards.
