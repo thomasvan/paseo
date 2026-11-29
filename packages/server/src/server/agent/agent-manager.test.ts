@@ -1961,6 +1961,7 @@ class McpCapableTestAgentClient extends TestAgentClient {
 
 class ControlledInterruptSession extends TestAgentSession {
   interruptCalled = false;
+  // AIROOM-PATCH(codex-foreground-release): the session double records keyed releases.
   releasedForegroundTurnIds: string[] = [];
   heldForegroundTurnId: string | null = null;
 
@@ -1985,6 +1986,7 @@ class ControlledInterruptSession extends TestAgentSession {
     await this.interruptBehavior(this);
   }
 
+  // AIROOM-PATCH(codex-foreground-release)
   // Mirrors the codex session's keyed release: only the slot this id owns.
   releaseForegroundTurn(turnId: string): boolean {
     this.releasedForegroundTurnIds.push(turnId);
@@ -3498,6 +3500,7 @@ test("cancelAgentRun preserves running state when the provider interrupt hangs",
   }
 });
 
+// AIROOM-PATCH(codex-foreground-release)
 test("cancelAgentRun force-cancel releases the session's foreground slot", async () => {
   // The force-cancel dispatches turn_canceled, which resolves
   // runs.getMatchingWaiters and settles this manager's run record. Nothing on

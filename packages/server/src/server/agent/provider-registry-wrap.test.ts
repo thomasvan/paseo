@@ -30,6 +30,7 @@ const OPTIONAL_AGENT_SESSION_METHOD_NAMES = [
   "revertFiles",
   "revertBoth",
   "tryHandleOutOfBand",
+  // AIROOM-PATCH(codex-foreground-release)
   "releaseForegroundTurn",
 ] as const satisfies readonly OptionalAgentSessionMethodName[];
 
@@ -169,6 +170,7 @@ class FakeSession implements AgentSession {
     this.recordedCalls.push("revertBoth");
   }
 
+  // AIROOM-PATCH(codex-foreground-release)
   releaseForegroundTurn(_turnId: string) {
     this.recordedCalls.push("releaseForegroundTurn");
     return true;
@@ -205,6 +207,7 @@ describe("wrapSessionProvider", () => {
     await wrapped.revertBoth?.({ messageId: "message-1" });
     const handler = wrapped.tryHandleOutOfBand?.("/compact");
     await handler?.run({ emit: () => {} });
+    // AIROOM-PATCH(codex-foreground-release): the facade forwards the release.
     wrapped.releaseForegroundTurn?.("turn-1");
 
     expect(session.steers).toEqual([
@@ -221,6 +224,7 @@ describe("wrapSessionProvider", () => {
       "revertBoth",
       "tryHandleOutOfBand",
       "tryHandleOutOfBand.run",
+      // AIROOM-PATCH(codex-foreground-release)
       "releaseForegroundTurn",
     ]);
   });
