@@ -4507,11 +4507,6 @@ describe("send_agent_prompt MCP tool", () => {
             prompt: "Recovery",
             notifyOnFinish: false,
           });
-          // AIROOM-PATCH(wakeup-each): a notify-off send ends the caller's watches on this child,
-          // the held message's pending one included, so the turn that carries both reports nothing.
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          expect(client.sessions[0]!.prompts).toHaveLength(0);
-          return;
         }
         await vi.waitFor(() => expect(client.sessions[0]!.prompts).toHaveLength(1), {
           timeout: 5000,
@@ -4653,9 +4648,8 @@ describe("send_agent_prompt MCP tool", () => {
     if (!parsed.success) {
       throw new Error("Expected caller send_agent_prompt input to parse");
     }
-    expect(parsed.data).toMatchObject({
-      notifyOnFinish: true,
-    });
+    // AIROOM-PATCH(wakeup-each): the handler, not the schema, defaults the flag (the owner rule).
+    expect(parsed.data).not.toHaveProperty("notifyOnFinish");
 
     const response = await tool.handler(parsed.data as Record<string, unknown>);
 
@@ -4916,10 +4910,7 @@ describe("send_agent_prompt MCP tool", () => {
           expect(String(childClient.sessions[0]!.prompts.at(-1))).toContain("Replacement task");
           expect(String(childClient.sessions[0]!.prompts.at(-1))).toContain("Recovery");
           childClient.sessions[0]!.finishTurn("Recovered");
-          // AIROOM-PATCH(wakeup-each): the notify-off "Recovery" send ended the held message's
-          // pending watch, so the turn that carries both reports nothing.
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          expect(parentClient.sessions[0]!.prompts).toHaveLength(0);
+          await vi.waitFor(() => expect(parentClient.sessions[0]!.prompts).toHaveLength(1));
         }
       } finally {
         await removeAgentStateDir(agentManager, storage, workdir);
@@ -8818,9 +8809,10 @@ describe("local durable finish subscription MCP wiring", () => {
   });
 });
 
-// AIROOM-PATCH(wakeup-each): a send with `notifyOnFinish: false` ends the caller's watch on that
-// child before its prompt is enqueued: every registration made before it, a pending one included,
-// and none made after. The last send with notify on is then the only source of a notice.
+// AIROOM-PATCH(wakeup-each): a send with `notifyOnFinish: false` ends the caller's accepted watches
+// on that child before its prompt is enqueued, and none registered after. A registration still
+// pending dispatch reports its own turn once and ends. A send to the caller's owner is notify-off
+// unless it asks otherwise. The child here is the caller's, so its watches would re-arm.
 describe("send_agent_prompt with notifyOnFinish false", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
@@ -8841,15 +8833,17 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
     const child = await manager.createAgent(
       { provider: "codex", cwd: existingCwd, title: "Peer" },
       undefined,
-      { workspaceId: "wks_parent" },
+      { workspaceId: "wks_parent", labels: { "paseo.parent-agent-id": parent.id } },
     );
-    const server = await createAgentMcpServer({
-      agentManager: manager,
-      agentStorage: storage,
-      callerAgentId: parent.id,
-      providerSnapshotManager: createOpenCodeManager().manager,
-      logger,
-    });
+    const serverFor = (callerAgentId: string) =>
+      createAgentMcpServer({
+        agentManager: manager,
+        agentStorage: storage,
+        callerAgentId,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        logger,
+      });
+    const server = await serverFor(parent.id);
     const tool = registeredTool(server, "send_agent_prompt");
     const session = () => childClient.sessions[0]!;
     const notices = () =>
@@ -8875,6 +8869,16 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
         await vi.waitFor(() => expect(notices().join("\n")).toContain("sentinel done"));
       },
       notices,
+      /** A send from the child to the parent that owns it; the records of the child's watches. */
+      sendToOwner: async (input: Record<string, unknown>) => {
+        const childServer = await serverFor(child.id);
+        await invokeToolWithParsedInput(
+          registeredTool(childServer, "send_agent_prompt"),
+          { agentId: parent.id, prompt: "Report", ...input },
+          false,
+        );
+        return serverSubscriptionRecords.get(childServer)!;
+      },
       cleanup: () => removeAgentStateDir(manager, storage, workdir),
     };
   }
@@ -8896,22 +8900,32 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
     }
   });
 
-  it("ends a registration still pending dispatch, whose later dispatch revives nothing", async () => {
+  it("keeps a registration still pending dispatch, which reports its own turn once and ends", async () => {
     const f = await fixture();
     try {
       await f.send({ prompt: "Busy", notifyOnFinish: false });
       await f.send({ prompt: "Queued", activeTurnBehavior: "queue" }, false);
       expect(f.records().size).toBe(1);
       await f.send({ prompt: "Cancel", notifyOnFinish: false, activeTurnBehavior: "queue" }, false);
-      expect(f.records().size).toBe(0);
-      // The two queued prompts dispatch together on the busy turn's end, and that turn ends
-      // unwatched.
+      expect(f.records().size).toBe(1);
+      // The two queued prompts dispatch together on the busy turn's end. That turn is reported,
+      // and the watch ends there though the caller owns the child.
       await f.finish(1, "busy done");
       await f.finish(2, "queued done");
-      expect(f.records().size).toBe(0);
+      await vi.waitFor(() => expect(f.notices().join("\n")).toContain("queued done"));
+      await vi.waitFor(() => expect(f.records().size).toBe(0));
       await f.sentinel();
-      expect(f.notices()).toHaveLength(1);
-      expect(f.notices()[0]).toContain("sentinel done");
+      expect(f.notices()).toHaveLength(2);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("to the agent that owns the caller, arms no watch unless it asks for one", async () => {
+    const f = await fixture();
+    try {
+      expect((await f.sendToOwner({})).size).toBe(0);
+      expect((await f.sendToOwner({ notifyOnFinish: true })).size).toBe(1);
     } finally {
       await f.cleanup();
     }
@@ -9089,7 +9103,7 @@ describe("finish notices for a child the caller created", () => {
     };
   }
 
-  it("a detached child and its creator prompting each other: the creator hears every finish, the child one per send, and the notices stop", async () => {
+  it("a detached child and its creator prompting each other: the creator hears every finish, the child none unless it asks, and the notices stop", async () => {
     const f = await fixture();
     try {
       const a = await f.tools(f.a);
@@ -9104,17 +9118,18 @@ describe("finish notices for a child the caller created", () => {
         await a.send(b, `a asks b ${round}`);
         await f.quiet([f.a, b]);
       }
-      // Every turn of b is heard by a, and b hears a's finish once per send it made.
-      expect(f.prompts(b)).toHaveLength(7);
-      expect(f.notices(f.a, b)).toHaveLength(7);
-      expect(f.notices(b, f.a)).toHaveLength(3);
+      // Every turn of b is heard by a. b's sends go to the agent that created it, so they arm no
+      // watch, and b runs only its creation turn and a's three prompts.
+      expect(f.prompts(b)).toHaveLength(4);
+      expect(f.notices(f.a, b)).toHaveLength(4);
+      expect(f.notices(b, f.a)).toHaveLength(0);
       // After the sends end, a turn of a sends b nothing, and a turn of b reaches a once.
       await operator.send(f.a, "a alone");
       await f.quiet([f.a, b]);
       await operator.send(b, "b alone");
       await f.quiet([f.a, b]);
-      expect(f.notices(f.a, b)).toHaveLength(8);
-      expect(f.notices(b, f.a)).toHaveLength(3);
+      expect(f.notices(f.a, b)).toHaveLength(5);
+      expect(f.notices(b, f.a)).toHaveLength(0);
     } finally {
       await f.cleanup();
     }

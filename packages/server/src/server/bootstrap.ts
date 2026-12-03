@@ -1752,12 +1752,12 @@ async function assemblePaseoDaemon({
     );
   };
   agentManager.setPaseoToolCatalogFactory(createAgentToolCatalog);
-  const initialTools = getCurrentToolsConfig();
   // AIROOM-PATCH(native-tools-injection-independent): the native catalog follows
-  // the MCP stack being enabled; "Enable tools" (and the legacy injectIntoAgents)
-  // controls only the injected MCP server (see native-tools-gate.ts).
+  // the MCP stack being enabled, from assembly on: an agent can launch before the
+  // listen. "Enable tools" (and the legacy injectIntoAgents) controls only the
+  // injected MCP server, which has no URL before the listen, so its switch is first
+  // set there, by `syncAgentToolsState` (see native-tools-gate.ts).
   agentManager.setPaseoToolsEnabled(isNativePaseoToolsEnabled(mcpEnabled));
-  agentManager.setPaseoToolsInjected(mcpEnabled && initialTools.enabled);
   setAgentProviderToolsEnabled(isNativePaseoToolsEnabled(mcpEnabled));
 
   {

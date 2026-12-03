@@ -113,8 +113,9 @@ export interface FinishSubscriptions {
   /** The message was withdrawn before delivery, so there is no completion to report. */
   withdraw(messageId: string): Promise<void>;
   /**
-   * AIROOM-PATCH(wakeup-each): ends every watch of this caller on this child, pending, following
-   * or waiting, and removes its stored records. Serialized with registration, so it ends the
+   * AIROOM-PATCH(wakeup-each): ends every accepted watch of this caller on this child, following
+   * or waiting, and removes its stored records. A registration still pending dispatch survives,
+   * reports its own turn once and ends. Serialized with registration, so it reaches the
    * registrations made before it and none made after. A notice already enqueued stays enqueued.
    */
   cancel(input: FinishSubscriptionPair): Promise<void>;
@@ -137,6 +138,11 @@ interface Watch {
   awaiting: boolean;
   /** AIROOM-PATCH(wakeup-each): one last attempt at a gate-open write still owed, before close. */
   flushGate?(): Promise<void>;
+  /**
+   * AIROOM-PATCH(wakeup-each): a notify-off send cancelled the pair while this registration was
+   * still pending dispatch. It reports its own turn once and ends without re-arming.
+   */
+  oneShot?: boolean;
   reportTracker: ReportTracker;
   task?: Promise<void>;
   /** Decides a followed child's state again; see `createFollowing`. */
@@ -644,7 +650,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
      * can say which, and again before the re-arm's write.
      */
     async function rearms(decision: Decision, outcome: FollowOutcome): Promise<boolean> {
-      if (!decision.done) return false;
+      if (!decision.done || watch.oneShot) return false;
       const { notice } = decision;
       if (notice && notice.reason !== "finished" && notice.reason !== "was closed") return false;
       let known = outcome === FOLLOW_LIMIT ? null : outcome;
@@ -885,17 +891,26 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
             recheckCallerOf(watch);
           }
       }),
-    // AIROOM-PATCH(wakeup-each): behind every registration made before it, so a pending one ends
-    // too and its later `accept` finds nothing to revive; an in-flight re-arm, follow or gate
-    // write checks the abort inside `serialize` and writes nothing after this.
+    // AIROOM-PATCH(wakeup-each): behind every registration made before it; an in-flight re-arm,
+    // follow or gate write of a watch it ends checks the abort inside `serialize` and writes
+    // nothing after this.
     cancel: (input) =>
       serialize(async () => {
         if (closed) throw new Error("Finish subscriptions are closed");
         const pair = key({ ...input, serverId: normalizeServerId(input.serverId) });
         const group = watches.get(pair);
-        for (const watch of group ?? []) stop(watch, group!);
+        const pending = new Set<string>();
+        for (const watch of group ?? []) {
+          if (!watch.pending) {
+            stop(watch, group!);
+            continue;
+          }
+          // Its message may ride the turn this send starts, or a held queue's next one.
+          watch.oneShot = true;
+          for (const record of watch.records) pending.add(record.id);
+        }
         for (const record of await deps.store.list())
-          if (key(record) === pair) await deps.store.remove(record.id);
+          if (key(record) === pair && !pending.has(record.id)) await deps.store.remove(record.id);
       }),
     async close() {
       closed = true;

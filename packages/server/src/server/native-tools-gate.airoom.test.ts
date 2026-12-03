@@ -82,6 +82,8 @@ test("an agent gets native Paseo tools exactly while MCP is enabled, and the inj
   }
 
   try {
+    // Before the listen, the startup switch alone decides: an agent can launch from assembly on.
+    expect(await launch()).toEqual({ tools: true, injected: false });
     await daemon.start();
     const target = daemon.getListenTarget();
     if (!target || target.type !== "tcp") throw new Error("Expected a TCP listener");

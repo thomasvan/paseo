@@ -31,7 +31,8 @@ file once.
   `internal/observation-stream.ts`, the `state()` of the object `openFinishObservation` returns; in
   `create-agent/create.ts`, the `labels` spread in `resolveMcpCreateAgent`; in
   `tools/paseo-tools.ts`, the closing brace of the notify-on-finish branch in `createToolCatalog`'s
-  `prepareRemoteNotification`; in `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in
+  `prepareRemoteNotification`, the `notifyOnFinish` of its agent-scoped send schema (the removed
+  default and the description) and the parameter list of its `send_agent_prompt` handler; in `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in
   `delegateFleetThroughMcp`'s `expectCompletion`. Tests: in `finish-subscriptions.test.ts`,
   `following` (its `watch` parameter and the `register(watch)` call), the test "failed removal
   after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment
@@ -135,7 +136,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Seven patches, 196 marker sites.
+Seven patches, 200 marker sites.
 
 ## Where the tests live
 
@@ -261,21 +262,32 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     through upstream's `suppressed`; the creator's next send registers one that the mark keeps.
   - **The cancel** (`cancel`, called by `send_agent_prompt` with `notifyOnFinish: false`, and
     by the routed send with that destination's `serverId`) runs inside `serialize` before the
-    prompt is enqueued. It stops every watch of the caller-child-server group, a following one
-    and a registration still pending dispatch included, whose later `accept` then finds nothing
-    to revive, and removes the group's stored records. A registration made after it is
-    untouched. A notice a watch already enqueued stays in the caller's queue; the aborted watch
-    writes no re-arm, follow or gate write afterwards, because each checks the abort inside
-    `serialize`. The cancel ends any watch the caller holds on that child, owned or not, a
-    creation watch included, so after a notify-off send the caller hears that child's finishes
-    again only after its next notify-on send. Because it runs before the enqueue, a notify-off
-    send whose enqueue then throws (delivery closing at shutdown, say) has already removed the
-    earlier watch, where a create or notify-on send whose dispatch fails keeps its predecessors
-    through `reject()`; cancelling at dispatch instead would let the old watch deliver the turn
-    the notify-off send itself starts. Since #11424 a message whose turn start was refused, or
-    that a Stop caught, is held for the recipient's next prompt, and that prompt carries it; a
-    notify-off send that releases it has cancelled its notify-on watch, so the caller hears
-    nothing of that turn, where upstream reports it.
+    prompt is enqueued. It stops every accepted watch of the caller-child-server group, a
+    following one and one re-armed and waiting, and removes their stored records. A notice a watch
+    already enqueued stays in the caller's queue; the aborted watch writes no re-arm, follow or
+    gate write afterwards, because each checks the abort inside `serialize`. The cancel ends any
+    accepted watch the caller holds on that child, owned or not, a creation watch included, so
+    after a notify-off send the caller hears that child's finishes again only after its next
+    notify-on send. Because it runs before the enqueue, a notify-off send whose enqueue then throws
+    (delivery closing at shutdown, say) has already removed the earlier watch, where a create or
+    notify-on send whose dispatch fails keeps its predecessors through `reject()`; cancelling at
+    dispatch instead would let the old watch deliver the turn the notify-off send itself starts.
+  - **A registration still pending dispatch survives the cancel** (`watch.oneShot`) and keeps
+    its stored record. Its message may wait in the queue, or be held for the recipient's next
+    prompt (a Stop, a refused start, and since #11915 a transient dispatch error or a run-start
+    timeout), and the notify-off send's own turn can carry it. It reports the turn its message
+    rides once and ends without re-arming, so the caller hears the reply it asked for, and one
+    `finished` for a turn that also carried the notify-off message. A registration made after the
+    cancel is untouched.
+  - **A send to the caller's owner is notify-off by default.** `notifiesOnFinish` in
+    `tools/paseo-tools.ts`, for the local and the routed send: an omitted `notifyOnFinish` arms a
+    watch, except where the caller's parent label or creator mark names the recipient on its host.
+    The agent-scoped schema carries no default, so an omission reaches the handler, and an
+    explicit `true` still arms the watch. A message to an owner already reaches it, and the
+    owner's own re-armed watch reports every turn of the caller: a watch the other way made each
+    of the owner's turn ends wake the caller while the owner still waited on another agent
+    (#11175 reports every one), and each such turn woke the owner again, two model turns a cycle
+    until that agent settled.
   - **The gate** opens on a turn the child runs, whatever started it: a running snapshot, or
     a `turn_started` that carries a `turnId` (`internal/observation-stream.ts`, the top of
     `observeState`). A local observe opens with a synthetic `turn_started` with no `turnId` and
@@ -327,7 +339,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   prompt never moves `lastUserMessageAt`), so the watch writes that mark itself. An
   unconditional re-arm sends a false notice on every reattach to an idle child and pins the
   caller for good.
-- **Accepted gaps:** a crash between a turn's start and the gate-open write leaves the watch
+- **Accepted gaps:** a registration's one-shot mark lives in memory, so a restart before that
+  watch settles recovers it as an ordinary watch, which re-arms when the caller owns the child; a
+  crash between a turn's start and the gate-open write leaves the watch
   silent and armed; a turn started by the stop-time message flush, which runs after the watches
   close, is cut off silently; a remote child that runs and finishes while this daemon is down
   is missed; a crash inside the acknowledgement window repeats one notice; an archived caller's
@@ -370,8 +384,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   - `delegations` skips `watch.awaiting`;
   - `create.ts` and the routed create write the creator mark, and `agent-manager.ts`'s three label
     patches pass through `withoutCreatorMark`;
-  - `cancel` runs inside `serialize`, and `send_agent_prompt` calls it, local and routed, for
-    `notifyOnFinish: false`;
+  - `cancel` runs inside `serialize`, stops only accepted watches and marks a pending one
+    `oneShot`, which `rearms` reads; `send_agent_prompt` calls it, local and routed, when
+    `notifiesOnFinish` reads false, which an omitted flag does toward the caller's owner;
   - `bootstrap.ts` passes `childArchived` and still closes the finish subscriptions before
     message delivery.
 - **Retire when:** upstream re-arms a watch for a child its caller owns, or otherwise reports
@@ -399,10 +414,13 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   acknowledgement or a re-arm write is in flight, a remote child's creator mark, a watch recovered
   while following, and each cycle's final notice under its own message id).
   `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
-  fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool;
+  fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool,
+  a registration pending dispatch that outlives the cancel and ends after one notice, and a send to
+  the caller's owner that arms no watch unless it asks for one;
   `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
   `update_agent` on one daemon (the mark kept through a label edit, a reparent, a detach, another
-  agent's send and an import's unarchive, and the mark a routed create writes).
+  agent's send and an import's unarchive, and the mark a routed create writes)), and a detached
+  child and its creator prompting each other, where the child's sends to its creator arm nothing.
 - **Adapted upstream rows:** each row that expects the one-shot behaviour of a child its caller
   owns is adapted in place with a comment naming the patch, and each #10864 row adapted for the
   re-arm has an unowned control beside it that keeps upstream's silence:
@@ -432,10 +450,11 @@ task wakes the child` and `sends the final finish when the background task stops
 another turn` (a later autonomous turn of the parent's own child is reported once), beside `a
 child the caller does not own reports nothing for a turn after it settled`; `does not wake the
 parent again with a redundant finished notice after the child reports via send_agent_prompt`
-    (re-armed silently); and the `rejected` rows of `keeps completion tied to queued dispatch
-acknowledgement` and the `startup_failure` row of `preserves %s dispatch notification
-semantics`, where the notify-off "Recovery" send cancels the held message's watch (see _The
-    cancel_).
+    (re-armed silently); and `defaults agent-scoped prompts to background finish notifications`,
+    whose parse carries no `notifyOnFinish` (the handler defaults it). The held-queue rows
+    (`keeps completion tied to queued dispatch acknowledgement`, `preserves %s dispatch
+    notification semantics`) are upstream's bytes: the held message's pending watch outlives the
+    notify-off "Recovery" send.
   - `connected-hosts/hosts.e2e.test.ts`: `durable remote finish intent survives origin restart and
 unavailable-host recovery` and `remote finish observation survives a permission checkpoint
 until resumed completion` (one re-armed record after a remote `finished` of a child the caller
@@ -498,9 +517,10 @@ new turn instead of stale closure`.
     with `isNativePaseoToolsEnabled(mcpEnabled)` (`native-tools-gate.ts`) at startup and in
     `syncAgentToolsState`, which every live change runs (`mcp.enabled`, `tools`, the legacy
     `mcp.injectIntoAgents` and `browserTools.enabled`);
-  - `syncAgentToolsState` and the startup set `AgentManager.setPaseoToolsInjected(mcpEnabled &&
-tools.enabled)`, and `prepareSessionConfig` injects the general tools' MCP server only while it
-    is on; voice keeps upstream's injection whatever the policy (#11161);
+  - `syncAgentToolsState` sets `AgentManager.setPaseoToolsInjected(mcpEnabled && tools.enabled)`
+    at listen, the first moment an MCP URL exists, and `prepareSessionConfig` injects the general
+    tools' MCP server only while it is on; voice keeps upstream's injection whatever the policy
+    (#11161);
   - the catalog every agent's tools are built from (`createAgentToolHostDependencies`) takes
     `nativePaseoToolsConfig`: upstream's tool groups, with `enabled` from `mcp.enabled`.
 - **Why:** the room serves each seat its own caller-scoped MCP server (`/mcp/agents`) and runs
@@ -519,9 +539,11 @@ tools.enabled)`, and `prepareSessionConfig` injects the general tools' MCP serve
   that server, so injection shows only on the second). The changes: at start, injection turned
   on and off by a config patch, `mcp.enabled` turned off and on by a config reload. A unit row
   keeps an absent `mcp.enabled` enabled. `agent-mcp.e2e.test.ts`' voice row under the default
-  config is adapted in place. The startup switch and the plugin provider runtime's switch have no
-  observable: `syncAgentToolsState` runs at listen, before any agent launches, and a mutant of
-  the startup line survives.
+  config is adapted in place. The startup catalog switch is read by a launch before
+  `daemon.start()`: an agent can launch from assembly on (the schedule service starts there), so
+  the line is live, and the launch fails when the line follows "Enable tools" as upstream's does.
+  The injection switch is first set at listen, because no MCP URL exists before it. The plugin
+  provider runtime's catalog switch has no observable here.
 - **Retire when:** upstream gates the catalog apart from injection; delete the marker sites and
   `native-tools-gate.ts`. Retiring by decision instead, with the room setting
   `daemon.tools.enabled`, gives every agent the injected server.
@@ -905,7 +927,7 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-114 wakeup-each
+118 wakeup-each
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -914,7 +936,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-196 sites under 7 names.
+200 sites under 7 names.
 
 Then merge and verify:
 

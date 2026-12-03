@@ -22,6 +22,8 @@ import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentManager, ManagedAgent } from "../agent-manager.js";
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { getCreatorAddressFromLabels } from "../creator-mark.js"; // AIROOM-PATCH(wakeup-each)
 import {
   ActiveTurnBehaviorSchema,
   AgentActiveTurnBehaviorSchema,
@@ -738,8 +740,9 @@ function createToolCatalog(
   ): Promise<FinishRegistration | undefined> {
     if (name !== "send_agent_prompt" || destination === options.serverId || !callerAgentId)
       return undefined;
-    // AIROOM-PATCH(wakeup-each): a send that asks for no notice ends this pair's watch first.
-    if (input.notifyOnFinish === false) {
+    // AIROOM-PATCH(wakeup-each): a send that asks for no notice ends this pair's watch first; a send
+    // to the caller's owner asks for none unless it says otherwise.
+    if (!notifiesOnFinish(input.notifyOnFinish, input.agentId as string, destination)) {
       await options
         .finishSubscriptions?.()
         .cancel({ childAgentId: input.agentId as string, callerAgentId, serverId: destination });
@@ -749,6 +752,27 @@ function createToolCatalog(
       { childAgentId: input.agentId as string, callerAgentId, serverId: destination },
       true,
     );
+  }
+  /**
+   * AIROOM-PATCH(wakeup-each): whether an agent's send arms a finish watch. An omitted flag arms
+   * one, except to the agent that owns the caller (its parent label or creator mark names the
+   * recipient): a message to an owner already reaches it, and a watch there echoes every turn
+   * end the owner's own re-armed watch reports back.
+   */
+  function notifiesOnFinish(
+    requested: unknown,
+    recipientId: string,
+    recipientServerId: string | undefined,
+  ): boolean {
+    if (typeof requested === "boolean") return requested;
+    const labels = callerAgentId ? agentManager.getAgent(callerAgentId)?.labels : undefined;
+    const here = options.serverId ?? "";
+    const there = recipientServerId ?? here;
+    const owners = [
+      getParentAddressFromLabels(labels, here),
+      getCreatorAddressFromLabels(labels, here),
+    ];
+    return !owners.some((owner) => owner?.agentId === recipientId && owner.serverId === there);
   }
   async function registerRemoteCreation(
     name: string,
@@ -1417,12 +1441,12 @@ function createToolCatalog(
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
       'Default "interrupt": the running turn stops and a new turn starts with the message. "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends; choose it for a follow-up that can wait. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
     ),
+    // AIROOM-PATCH(wakeup-each): no schema default, so an omitted flag can mean the owner rule.
     notifyOnFinish: z
       .boolean()
       .optional()
-      .default(true)
       .describe(
-        "Get notified when the prompted agent finishes, errors, or needs permission. Set false for explicit reporting or no completion callback.",
+        "Get notified when the prompted agent finishes, errors, or needs permission. Default true, except to the agent that owns you (your parent, or the agent that created you), where it is false: your message already reaches it. Set false for explicit reporting or no completion callback.",
       ),
   };
   const topLevelSendAgentPromptInputSchema = {
@@ -2139,17 +2163,14 @@ function createToolCatalog(
         guidance: z.string().optional(),
       },
     },
-    async ({
-      agentId,
-      prompt,
-      sessionMode,
-      notifyOnFinish = Boolean(callerAgentId),
-      activeTurnBehavior,
-    }) => {
+    async ({ agentId, prompt, sessionMode, notifyOnFinish, activeTurnBehavior }) => {
       if (callerAgentId && !agentManager.getAgent(agentId) && !(await agentStorage.get(agentId))) {
         throw new PaseoToolInputError(`Agent ${agentId} not found`);
       }
-      const notifying = Boolean(callerAgentId && notifyOnFinish);
+      const notifying = Boolean(
+        // AIROOM-PATCH(wakeup-each): an omitted flag follows the owner rule (`notifiesOnFinish`).
+        callerAgentId && notifiesOnFinish(notifyOnFinish, agentId, options.serverId),
+      );
       // Named before it is queued, so the subscription can follow this message across restarts.
       const messageId = callerAgentId ? randomUUID() : undefined;
       const notification =
