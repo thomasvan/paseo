@@ -290,9 +290,12 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     until that agent settled.
   - **The gate** opens on a turn the child runs, whatever started it: a running snapshot, or
     a `turn_started` that carries a `turnId` (`internal/observation-stream.ts`, the top of
-    `observeState`). A local observe opens with a synthetic `turn_started` with no `turnId` and
-    the current snapshot, so it opens the gate only on a running child; a remote host
-    re-fetches the snapshot per event, so the real event's `turnId` opens it after a fast turn.
+    `observeState`). Since v0.19 the local observer forwards a turn's own `turn_started` with no
+    snapshot, and a fast turn may publish no running state, so the event's `turnId` opens the gate
+    on its own; an activity event without a snapshot leaves the child's latest state as it was. A
+    remote host re-fetches the snapshot per event, so its `turnId` opens the gate after a fast turn
+    too. A `turn_started` with no `turnId` (an older local observer's synthetic open) opens it only
+    on a running snapshot.
     An `initializing` snapshot never opens it: a session load publishes one, a history read
     included, and every turn after the load publishes `running`. Opening writes the record
     without the field, once per waiting-to-open change; a write that fails stays owed and is
@@ -370,8 +373,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   read the control flow around them for this shape:
   - the gate hook sits in `observeState` before `recordActivity`'s early return (which takes
     `turn_started` and tool calls) and fires on a
-    running snapshot or a `turn_started` with a `turnId`, never on an `initializing` snapshot or
-    the synthetic open alone;
+    running snapshot or a `turn_started` with a `turnId`, with or without a snapshot, never on an
+    `initializing` snapshot or a `turn_started` with no `turnId` alone, and a snapshotless activity
+    event does not overwrite the latest state;
   - the buffer keeps a queue, not one slot, and a `workChanged` entry never takes a turn's stamp;
   - `run` starts the gate waiting only when every captured record awaits, drops a gated terminal
     of a child that is not archived unless the cycle follows, passes `following` a serialized,

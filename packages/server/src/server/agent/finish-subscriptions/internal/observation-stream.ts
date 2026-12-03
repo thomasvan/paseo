@@ -27,9 +27,11 @@ function isTerminal(snapshot: AgentSnapshotPayload, event?: AgentStreamEvent): b
 // when the child is really running. A remote host re-fetches the snapshot, which can read idle
 // after a fast turn, so the real event's `turnId` opens it on its own. An `initializing`
 // snapshot is a session being loaded, as for a history read, and is no turn: a turn that
-// follows the load publishes a running snapshot of its own.
-function opensTurn(snapshot: AgentSnapshotPayload, event?: AgentStreamEvent): boolean {
-  return snapshot.status === "running" || (event?.type === "turn_started" && !!event.turnId);
+// follows the load publishes a running snapshot of its own. Since v0.19 the local observer
+// forwards a turn's own `turn_started` with no snapshot, and a fast turn may publish no running
+// state at all, so the event's `turnId` opens the gate alone.
+function opensTurn(snapshot: AgentSnapshotPayload | null, event?: AgentStreamEvent): boolean {
+  return snapshot?.status === "running" || (event?.type === "turn_started" && !!event.turnId);
 }
 function recordActivity(
   event: AgentStreamEvent | undefined,
@@ -76,9 +78,10 @@ function observeState(
   lastMessage: string | null = null,
   reportTracker?: ObservationReportTracker,
 ): void {
-  // AIROOM-PATCH(wakeup-each): before the activity early return, which takes `turn_started`.
-  buffer.see(snapshot);
-  if (snapshot && opensTurn(snapshot, event)) buffer.turn();
+  // AIROOM-PATCH(wakeup-each): before the activity early return, which takes `turn_started`. An
+  // activity event the local observer forwards with no snapshot leaves the latest state as it was.
+  if (snapshot || !event) buffer.see(snapshot);
+  if (opensTurn(snapshot, event)) buffer.turn();
   if (recordActivity(event, reportTracker)) return;
   if (!snapshot) {
     buffer.push({ status: "idle", final: null, lastMessage: null, error: null });

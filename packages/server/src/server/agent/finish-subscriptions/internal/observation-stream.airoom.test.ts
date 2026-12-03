@@ -73,6 +73,19 @@ test("a synthetic open on an idle child observes no turn, and the idle baseline 
   }
 });
 
+// As `internal/observation.ts` since v0.19: a turn's own `turn_started` arrives with no snapshot.
+test("a local turn_started with a turnId and no snapshot opens the gate and keeps the child's state", async () => {
+  const { host, observation, turns } = await scenario();
+  try {
+    host.emit("idle");
+    host.handler!(null, { type: "turn_started", provider: "codex", turnId: "turn-1" }, null);
+    expect(turns).toEqual([0]);
+    expect(await observation.state!()).toMatchObject({ id: "child" });
+  } finally {
+    await observation.close();
+  }
+});
+
 test("a remote turn_started with a turnId opens the gate though its re-fetched snapshot reads idle", async () => {
   const { host, observation, turns } = await scenario();
   try {
