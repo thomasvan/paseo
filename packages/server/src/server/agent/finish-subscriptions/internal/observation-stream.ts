@@ -3,6 +3,9 @@ import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { HostObservation } from "../../host-operations/index.js";
 import type { FinishSubscription, FinishObservationSession } from "../index.js";
 import { createObservationBuffer } from "./observation-buffer.js";
+import type { ReportTracker } from "./report-tracker.js";
+
+type ObservationReportTracker = Pick<ReportTracker, "onActivity" | "isReported">;
 
 interface ObservationScope {
   use<T>(
@@ -28,27 +31,74 @@ function isTerminal(snapshot: AgentSnapshotPayload, event?: AgentStreamEvent): b
 function opensTurn(snapshot: AgentSnapshotPayload, event?: AgentStreamEvent): boolean {
   return snapshot.status === "running" || (event?.type === "turn_started" && !!event.turnId);
 }
+function recordActivity(
+  event: AgentStreamEvent | undefined,
+  reportTracker?: ObservationReportTracker,
+): boolean {
+  if (event?.type === "turn_started") {
+    reportTracker?.onActivity({ type: "turn_started" });
+    return true;
+  }
+  if (event?.type === "timeline" && event.item.type === "tool_call" && !event.item.agentMessage) {
+    reportTracker?.onActivity({
+      type: "tool_call",
+      callId: event.item.callId,
+      name: event.item.name,
+      status: event.item.status,
+    });
+    return true;
+  }
+  return false;
+}
+function terminalOutcome(
+  snapshot: AgentSnapshotPayload,
+  event: AgentStreamEvent | undefined,
+  lastMessage: string | null,
+  reportTracker?: ObservationReportTracker,
+) {
+  const cleanCompletion = snapshot.status === "idle" && event?.type === "turn_completed";
+  const reportedToCaller =
+    reportTracker && cleanCompletion ? reportTracker.isReported() : undefined;
+  if (cleanCompletion) reportTracker?.onActivity({ type: "turn_completed" });
+  return {
+    status: snapshot.status === "error" ? ("error" as const) : ("idle" as const),
+    final: snapshot,
+    lastMessage,
+    error: snapshot.lastError ?? null,
+    ...(event?.type === "turn_canceled" ? { reason: "was canceled" as const } : {}),
+    ...(reportedToCaller !== undefined ? { reportedToCaller } : {}),
+  };
+}
 function observeState(
   buffer: ReturnType<typeof createObservationBuffer>,
   snapshot: AgentSnapshotPayload | null,
   event?: AgentStreamEvent,
   lastMessage: string | null = null,
+  reportTracker?: ObservationReportTracker,
 ): void {
-  buffer.see(snapshot); // AIROOM-PATCH(wakeup-each)
+  // AIROOM-PATCH(wakeup-each): before the activity early return, which takes `turn_started`.
+  buffer.see(snapshot);
+  if (snapshot && opensTurn(snapshot, event)) buffer.turn();
+  if (recordActivity(event, reportTracker)) return;
   if (!snapshot) {
     buffer.push({ status: "idle", final: null, lastMessage: null, error: null });
     return;
   }
-  if (opensTurn(snapshot, event)) buffer.turn();
   if (event?.type === "permission_resolved") {
     buffer.resolved(event.requestId);
     return;
   }
-  if (event?.type === "turn_started") return;
   if (event?.type === "background_work") {
     // An idle child's work can settle without another turn.
     if (snapshot.status === "idle")
-      buffer.push({ status: "idle", final: snapshot, lastMessage, error: null, workChanged: true });
+      buffer.push({
+        status: "idle",
+        final: snapshot,
+        lastMessage,
+        error: null,
+        workChanged: true,
+        ...(reportTracker ? { reportedToCaller: reportTracker.isReported() } : {}),
+      });
     return;
   }
   if (event?.type === "permission_requested") {
@@ -59,13 +109,7 @@ function observeState(
       error: null,
     });
   } else if (isTerminal(snapshot, event)) {
-    buffer.push({
-      status: snapshot.status === "error" ? "error" : "idle",
-      final: snapshot,
-      lastMessage,
-      error: snapshot.lastError ?? null,
-      ...(event?.type === "turn_canceled" ? { reason: "was canceled" as const } : {}),
-    });
+    buffer.push(terminalOutcome(snapshot, event, lastMessage, reportTracker));
   }
 }
 
@@ -74,6 +118,7 @@ export async function openFinishObservation(
   resolver: ObservationScope,
   record: FinishSubscription,
   signal: AbortSignal,
+  reportTracker?: ObservationReportTracker,
 ): Promise<FinishObservationSession> {
   signal.throwIfAborted();
   const controller = new AbortController();
@@ -94,7 +139,8 @@ export async function openFinishObservation(
         if (host.current) current = (agentId) => host.current!(agentId); // AIROOM-PATCH(wakeup-each)
         const release = await host.observe(
           record.childAgentId,
-          (snapshot, event, lastMessage) => observeState(buffer, snapshot, event, lastMessage),
+          (snapshot, event, lastMessage) =>
+            observeState(buffer, snapshot, event, lastMessage, reportTracker),
           lifetime,
           (error) => buffer.fail(error),
         );
@@ -104,7 +150,11 @@ export async function openFinishObservation(
         void host
           .wait(record.childAgentId, lifetime)
           .then((result) => {
-            buffer.pushInitial(result);
+            buffer.pushInitial(
+              reportTracker && result.status === "idle" && result.final?.status === "idle"
+                ? { ...result, reportedToCaller: reportTracker.isReported() }
+                : result,
+            );
             return undefined;
           })
           .catch((error) => buffer.fail(error));

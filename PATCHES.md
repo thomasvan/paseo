@@ -4,7 +4,7 @@ Local patches carried on `airoom/patches` (fork `thomasvan/paseo`) on top of ups
 `getpaseo/paseo`. A patch is a change this fork makes to upstream code; git holds how each one
 came to be, and this file says what each one does now, why, and how to carry it through a sync.
 
-In a file upstream owns, every hunk of `git diff -U0 <v0.18.1> HEAD -- packages/` carries
+In a file upstream owns, every hunk of `git diff -U0 <v0.19.0> HEAD -- packages/` carries
 `AIROOM-PATCH(<name>)` in its own added lines or in the comment lines directly above its first
 changed line, and so does every named declaration a changed line touches, except those listed
 here. A file the fork adds whole is marked by a header at its top, `AIROOM-PATCH(<name>)` or
@@ -24,22 +24,29 @@ file once.
 
 - `wakeup-each`: in `finish-subscriptions/index.ts`, the `FinishSubscriptionPair` type, `key`
   (its `FinishSubscriptionPair` parameter), `createFinishSubscriptions`' nested `suppressed`
-  (`return !parented(record, result)`), and, nested in its `run`, `writeGateOpen`, `openGate`,
-  `turnObserved` and `createCycle`, and the `rearms: boolean` member of the return type of `decide`;
-  in `internal/notification.ts`, `formatFinishNotificationBody` (`!params.continues`); in
+  (`return !parented(record, result)`), and, nested in its `run`, `writeGateOpen`, `openGate` and
+  `turnObserved`, and the `rearms: boolean` member of the return type of `decide`; in
   `internal/observation-buffer.ts`, the doc comment of `createObservationBuffer`, the
   `consumedTurns` read in its `next`, its nested `see` and its returned `state()`; in
-  `internal/observation-stream.ts`, the `opensTurn` line in `observeState` and the `state()` of the
-  object `openFinishObservation` returns; in `create-agent/create.ts`, the `labels` spread in
-  `resolveMcpCreateAgent`; in `tools/paseo-tools.ts`, the closing brace of the notify-on-finish
-  branch in `createToolCatalog`'s `prepareRemoteNotification`; in
-  `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in `delegateFleetThroughMcp`'s
-  `expectCompletion`. Tests: in `finish-subscriptions.test.ts`, `following` (its `watch` parameter),
-  the test "failed removal after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment on the one record kept and its `waits.length === 2` wait),
-  and the test "a child the caller does not own is reported once and the watch ends when it settles"
-  (its removed comment and `"peer"` assertion); this test and `following` sit in the describe "a child that
-  ends its turn while it is still working"; in `mcp-server.test.ts`, the `parentPrompts()` length of the `it`
-  "a child the caller does not own reports nothing for a turn after it settled"; the `awaitingTurn` expectations of the test "remote finish observation survives a permission checkpoint until resumed completion" in `hosts.e2e.test.ts` (a comment, a message and the expectation) and of the test "durable finish subscriptions recover a running child after restart (abrupt=%s)" in `daemon-restart-resume.e2e.test.ts` (two).
+  `internal/observation-stream.ts`, the `state()` of the object `openFinishObservation` returns; in
+  `create-agent/create.ts`, the `labels` spread in `resolveMcpCreateAgent`; in
+  `tools/paseo-tools.ts`, the closing brace of the notify-on-finish branch in `createToolCatalog`'s
+  `prepareRemoteNotification`; in `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in
+  `delegateFleetThroughMcp`'s `expectCompletion`. Tests: in `finish-subscriptions.test.ts`,
+  `following` (its `watch` parameter and the `register(watch)` call), the test "failed removal
+  after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment
+  on the one record kept and its `waits.length === 2` wait), and the test "a child the caller does
+  not own is reported once and the watch ends when it settles" (its removed comment and `"peer"`
+  assertion), these two in the describe "a child that ends its turn with work pending"; the test "a
+  child that messages its caller and finishes cleanly ends the watch without a finished notice" in
+  the describe "suppressing redundant finished notices after an explicit child report" (its
+  `waits.length === 2` wait); in `mcp-server.test.ts`, the `parentPrompts()` lengths of the `it`s
+  "reports the turn end now with its background task, and again when the task wakes the child" and
+  "sends the final finish when the background task stops without another turn"; the `awaitingTurn`
+  expectations of the test "remote finish observation survives a permission checkpoint until
+  resumed completion" in `hosts.e2e.test.ts` (a comment, a message and the expectation) and of the
+  test "durable finish subscriptions recover a running child after restart (abrupt=%s)" in
+  `daemon-restart-resume.e2e.test.ts` (two).
 - `detached-arg`: in `mcp-parity.e2e.test.ts`, `createCanonicalChildAgent` and the `test.each`
   titled "create_agent with $args keeps the parent agent label: $parentLabel" in
   `describe("Suite A: Core Fixes")`.
@@ -54,13 +61,6 @@ file once.
   `CodexAppServerAgentSession.tryHandleOutOfBand` the `startsTurn?: boolean` member and the `run`
   signature beside it, which is only reflowed, and the `announced.cancel()` and
   `await announced.promise` lines of `CodexAppServerAgentSession.executeCompactCommand`.
-- `pi-capture-rejection-observed`: the `const result` line of
-  `PiRpcAgentSession.waitForExtensionResult` in `providers/pi/agent.ts`.
-- `agent-message-raw-body`: in `agent-messages/envelope.ts`, `ENVELOPE_TAG`,
-  `ESCAPED_ENVELOPE_TAG`, `RAW_ENVELOPE_TAG`, `escapeEnvelopeTags` and `unescapeEnvelopeTags` (the
-  marker sits above `TAG`, the first of them), and `formatAgentMessage` (its `body` and `encoding`
-  lines and the template return); the two `body="raw"` expectations of the test "batches retain each
-  sender's attachment context and image order" in `agent-messages/delivery.test.ts`.
 - `agent-send-interrupt`: `addSendOptions` in `cli/src/commands/agent/send.ts` (the `--behavior`
   help text); in `tools/paseo-tools.ts`, `createToolCatalog`'s `send_agent_prompt` behavior text (the
   `activeTurnBehavior` description, "Default "interrupt": …") and tool summary ("Send a message to
@@ -89,15 +89,24 @@ the markers.
 
 ## Current upstream sync
 
-`airoom/patches` carries upstream tag `v0.18.1` (commit
-`57bdc689cc2db3b310e3588cf535137114a317d4`, tag object `d3f4161cb60f5eda671e9f7ab6063aed351d8948`),
-merged by its OID. The gate admits it by the release-tag path: `git cherry` marks two commits of
-the tag `+`, `062fd4d5a` (both changelogs) and the cut `57bdc689c`, whose only new files are the
-five release-metadata paths the gate lists for v0.18.1. The next sync's `PREVIOUS_TARGET` is this
-commit.
+`airoom/patches` carries upstream tag `v0.19.0` (commit
+`8c2c5d510379de557721022f5af3c38e27960498`), merged by its OID. The gate admits it by the
+release-tag path over `aabb11736`: `git cherry` marks two commits of the tag `+`, `b1ce00192`
+(both changelogs) and the cut `8c2c5d510`, whose only new files are the four Android changelogs
+the gate lists for v0.19.0; every other line of the cut is a `version` or `@getpaseo/*` pin
+`0.19.0-beta.1 → 0.19.0`. The next sync's `PREVIOUS_TARGET` is this commit.
 
-One behaviour is upstream's, not the fork's: an urgent slash command beside messages still in
-their quiet window, sent to a closed agent that is not archived, runs alone ahead of them.
+This sync retired `pi-capture-rejection-observed` (upstream #11329 observes the pending result in
+`waitForExtensionResult`) and `agent-message-raw-body` (upstream #11175 writes every body raw,
+followed by a trailing `<paseo-message … length=N/>` marker, so no escape is left to undo). A
+transcript an earlier fork build wrote with `body="raw"` replays through upstream's
+`COMPAT(leadingPaseoSystemEnvelope)` parser, which unescapes the body as XML: a body holding a raw
+`<`, `>` or bare `&` falls back to a plain user row without its sender.
+
+Two behaviours are upstream's, not the fork's: an urgent slash command beside messages still in
+their quiet window, sent to a closed agent that is not archived, runs alone ahead of them; and a
+batch a Codex compaction refuses is held for the recipient's next prompt (#11424), which
+`compact-reserves-turn` keeps from happening at all.
 
 Two tags say "remove after 2027-01-17": `COMPAT(detachedCreate)` in `agent/create-agent/intent.ts`
 and `COMPAT(nestedCreateAgentPlacement)` in `agent/tools/paseo-tools.ts`, upstream's only route to
@@ -112,13 +121,11 @@ merge, and see `detached-arg` for what it must do first.
 | [`detached-arg`](#detached-arg)                                             | the advertised `create_agent` schema can ask for a detached child                             | Discussion [#4670](https://github.com/getpaseo/paseo/discussions/4670)                                                                                                                                                                                                                                           |
 | [`native-tools-injection-independent`](#native-tools-injection-independent) | native Paseo tools survive MCP injection being off                                            | Discussion [#4671](https://github.com/getpaseo/paseo/discussions/4671)                                                                                                                                                                                                                                           |
 | [`codex-foreground-release`](#codex-foreground-release)                     | a Codex session's foreground slot is released on every path that ends its turn                | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), open; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed                                                                                                           |
-| [`pi-capture-rejection-observed`](#pi-capture-rejection-observed)           | a pi capture or rewind prompt that fails cannot crash the daemon worker                       | issue [#11315](https://github.com/getpaseo/paseo/issues/11315), open                                                                                                                                                                                                                                             |
-| [`agent-message-raw-body`](#agent-message-raw-body)                         | the receiving model gets an agent sender's bytes, not their XML-escaped form                  | PR [#7523](https://github.com/getpaseo/paseo/pull/7523), issue [#7520](https://github.com/getpaseo/paseo/issues/7520), both open                                                                                                                                                                                 |
 | [`agent-send-interrupt`](#agent-send-interrupt)                             | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                                                                                           |
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Nine patches, 189 marker sites.
+Seven patches, 197 marker sites.
 
 ## Where the tests live
 
@@ -157,38 +164,45 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
 ## wakeup-each
 
 - **What:** a finish subscription in `agent/finish-subscriptions/` whose child the caller owns
-  re-arms in place once it settles, instead of being removed, behind a gate whose state its
+  re-arms once it settles, instead of being removed, behind a gate whose state its
   stored record keeps as `awaitingTurn: true`. The caller owns a child it is the parent of, or
   one it created itself, detached included. Every other subscription ends as upstream's does, and
   a send with `notifyOnFinish: false` removes the pair's subscription.
-  - **Upstream's follow stays as written** (#10864, `internal/following.ts`, untouched): the
-    first turn end with pending work sends one `message` notice ("ended its turn but is still
-    working"), writes `followingSince` before the send, and the subscription follows the child
-    silently until a turn end or a work change with nothing pending sends `finished`, or the
-    24-hour limit sends "is still working". The patch layers on what happens once that
-    subscription settles. Its follow writes go through the watch's own store wrapper in `run`
+  - **Upstream's follow stays as written** (#10864, #11175 and #11583, `internal/following.ts`
+    and `internal/report-tracker.ts`, untouched): every turn end reports `finished` at once; one
+    with pending work names it ("It still has …"), writes `followingSince` before the send, and
+    the subscription follows the child, reporting each later turn end, until a turn end or a work
+    change with nothing pending sends the final `finished`, or the 24-hour limit sends a final
+    `finished` that says Paseo stopped following. A turn whose last act was the child's
+    `send_agent_prompt` to its caller sends no `finished` (#11583's report tracker). The patch
+    layers on what happens once that subscription settles. Its follow writes go through the watch's own store wrapper in `run`
     (`followStore`): serialized and abort-checked like every other write of the watch, so a
     cancel or a supersession is never undone by a late follow write, and the follow write also
     clears `awaitingTurn`, because a followed child has ended a turn.
-  - **Re-arm.** A delivered `finished`, a delivered limit notice, or a delivered `was closed`,
-    of a child that is not archived, re-arms when the child is `owned`; any other outcome, and
-    any outcome of a child that is not, keeps upstream's remove-and-stop. The re-arm is one
-    serialized, abort-checked `put` of the oldest captured record, without `followingSince` (so
-    the limit never runs on a watch that is only idle) and with `awaitingTurn: true` unless a turn
-    was observed since the delivered terminal (a kept read, below, that took a terminal after a
-    turn counts), then removal of the other captured ids, then a
-    fresh `createFollowing` over the re-armed record. The same check runs again once the write has
+  - **Re-arm.** A settled `finished` (the limit's final one included, and one upstream leaves
+    silent because the child already reported to the caller, so a Supervisor whose Lead messages
+    it still hears the Lead's later turns), or a delivered `was closed`, of a child that is not
+    archived, re-arms when the child is `owned`; any other outcome, and any outcome of a child
+    that is not, keeps upstream's remove-and-stop. The re-arm is one serialized, abort-checked
+    `put` of the oldest captured record under a fresh id, without `followingSince` (so the limit
+    never runs on a watch that is only idle) or `messageId` (its message was delivered), and with
+    `awaitingTurn: true` unless a turn was observed since the delivered terminal (a kept read,
+    below, that took a terminal after a turn counts), then removal of the captured ids, then a
+    fresh `createFollowing` over the re-armed record. The fresh id is drawn once per outcome, so a
+    retry after a failed removal rewrites the same record; it exists because upstream names a
+    final notice `<record id>:final`, and the next cycle's notice is another message and another
+    timeline row. The watch keeps its report tracker across cycles: the next turn's `turn_started`
+    clears the previous turn's report. The same check runs again once the write has
     landed: a turn observed during the write, or a terminal after a turn that the kept read took
     during it (which consumes the turn, so `turnPending` no longer shows it), opens the stored
     gate through the gate-open write below. The abort check stops a superseded or
     cancelled watch's late write from bringing back a record that `accept` or `cancel` removed.
     Whether a notice re-arms is decided before it is sent, and decided again once the caller has
     taken it, before the write: a watch re-arms only if both read the child as the caller's. A
-    limit notice whose watch re-arms
-    carries the interim sentence upstream's `message` notice sends ("This is not its final
-    reply. You will be notified when it finishes, errors, or needs permission.") in place of
-    "This finish subscription has ended", and one whose watch ends keeps upstream's text
-    (`continues` in `internal/notification.ts`).
+    limit notice whose watch re-arms says "You will be notified when it finishes a later turn,
+    errors, or needs permission." in place of upstream's "Check the agent with
+    `get_agent_status`.", and one whose watch ends keeps upstream's text (`continues` in
+    `internal/notification.ts`).
   - **The limit** reads the child, not the follow's snapshot: upstream's follow holds the last
     terminal it decided, which a watch recovered while following never saw, so at the limit
     ownership and archive state come from the child as it stands (`state()`, below). And the
@@ -246,7 +260,10 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     send whose enqueue then throws (delivery closing at shutdown, say) has already removed the
     earlier watch, where a create or notify-on send whose dispatch fails keeps its predecessors
     through `reject()`; cancelling at dispatch instead would let the old watch deliver the turn
-    the notify-off send itself starts.
+    the notify-off send itself starts. Since #11424 a message whose turn start was refused, or
+    that a Stop caught, is held for the recipient's next prompt, and that prompt carries it; a
+    notify-off send that releases it has cancelled its notify-on watch, so the caller hears
+    nothing of that turn, where upstream reports it.
   - **The gate** opens on a turn the child runs, whatever started it: a running snapshot, or
     a `turn_started` that carries a `turnId` (`internal/observation-stream.ts`, the top of
     `observeState`). A local observe opens with a synthetic `turn_started` with no `turnId` and
@@ -325,17 +342,19 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   delivers the child's stored state once. The store schema carries `awaitingTurn` beside
   upstream's `followingSince`. The shape check under _Sync procedure_ prints the lines to read;
   read the control flow around them for this shape:
-  - the gate hook sits in `observeState` before the `turn_started` early return and fires on a
+  - the gate hook sits in `observeState` before `recordActivity`'s early return (which takes
+    `turn_started` and tool calls) and fires on a
     running snapshot or a `turn_started` with a `turnId`, never on an `initializing` snapshot or
     the synthetic open alone;
   - the buffer keeps a queue, not one slot, and a `workChanged` entry never takes a turn's stamp;
   - `run` starts the gate waiting only when every captured record awaits, drops a gated terminal
     of a child that is not archived unless the cycle follows, passes `following` a serialized,
-    abort-checked store, re-arms on a delivered `finished`, limit notice or not-archived
-    `was closed` of an `owned` child (parent label or creator mark, read from the child as it
-    stands through `state()`, before the notice and again once it is taken) through `serialize`
-    with an abort check first, clearing `followingSince` and starting a fresh follow, and removes
-    on every other outcome;
+    abort-checked store, re-arms on a settled `finished` (delivered, the limit's, or left silent
+    by the report tracker) or a not-archived `was closed` of an `owned` child (parent label or
+    creator mark, read from the child as it stands through `state()`, before the notice and
+    again once it is taken) through `serialize` with an abort check first, under a fresh id drawn
+    once per outcome, clearing `followingSince` and `messageId` and starting a fresh follow, and
+    removes on every other outcome;
   - `delegations` skips `watch.awaiting`;
   - `create.ts` and the routed create write the creator mark, and `agent-manager.ts`'s three label
     patches pass through `withoutCreatorMark`;
@@ -366,7 +385,7 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   stop, a history load followed by a crash restart, two finishes inside one acknowledgement window,
   a rejected gate-open write, two root seats watching each other, a cancel while a notice awaits
   acknowledgement or a re-arm write is in flight, a remote child's creator mark, a watch recovered
-  while following, the text of a limit notice that re-arms and of one that ends).
+  while following, and each cycle's final notice under its own message id).
   `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
   fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool;
   `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
@@ -382,17 +401,29 @@ intent and retries the ordinary finish notification` (one record, awaiting a tur
 removal after dispatch acknowledgment retries only storage, preserving the accepted outcome`
     (a predecessor and a queued candidate recovered as one group, so the re-arm's removal is the
     one that fails).
-  - `finish-subscriptions.test.ts`, #10864's describe: `reports one interim notice, then finished
-with the reply of the turn that settles it` (re-armed, no `followingSince`, a third wait,
-    nothing pinned) beside `a child the caller does not own is reported once and the watch ends
-when it settles`; `stops following at the follow limit and says the child is still working`
-    (the notice says the child will be reported, re-armed without `followingSince`, the limit,
-    long past, sends nothing more, and the read the limit won over stays the watch's read) beside
-    `a child the caller does not own stops being followed at the limit and the watch ends`
-    (upstream's ended text).
-  - `mcp-server.test.ts`, `tells the parent the child is still working, then reports its
-autonomous final reply`: a later autonomous turn of the parent's own child is reported once,
-    beside `a child the caller does not own reports nothing for a turn after it settled`.
+  - `finish-subscriptions.test.ts`, the describe `a child that ends its turn with work pending`:
+    `reports the turn end at once with its pending work, then the final finish` (re-armed, no
+    `followingSince`, a third wait, nothing pinned) beside `a child the caller does not own is
+reported once and the watch ends when it settles`; `sends the final finish when its work
+drains while it is idle, without another turn` (re-armed); `at the follow limit the caller
+gets a final finished with the child's last reply` (the notice says the child will be
+    reported, re-armed without `followingSince`, the limit, long past, sends nothing more, and
+    the read the limit won over stays the watch's read) beside `a child the caller does not own
+stops being followed at the limit and the watch ends` (upstream's ended text).
+  - `finish-subscriptions.test.ts`, #11583's describe `suppressing redundant finished notices
+after an explicit child report`: `a child that messages its caller and finishes cleanly ends
+the watch without a finished notice` (re-armed silently, and the child's next turn is
+    reported) and `a child that reports while pending work remains ends silently if that work
+clears without another turn` (re-armed silently).
+  - `mcp-server.test.ts`: `reports the turn end now with its background task, and again when the
+task wakes the child` and `sends the final finish when the background task stops without
+another turn` (a later autonomous turn of the parent's own child is reported once), beside `a
+child the caller does not own reports nothing for a turn after it settled`; `does not wake the
+parent again with a redundant finished notice after the child reports via send_agent_prompt`
+    (re-armed silently); and the `rejected` rows of `keeps completion tied to queued dispatch
+acknowledgement` and the `startup_failure` row of `preserves %s dispatch notification
+semantics`, where the notify-off "Recovery" send cancels the held message's watch (see _The
+    cancel_).
   - `connected-hosts/hosts.e2e.test.ts`: `durable remote finish intent survives origin restart and
 unavailable-host recovery` and `remote finish observation survives a permission checkpoint
 until resumed completion` (one re-armed record after a remote `finished` of a child the caller
@@ -444,23 +475,44 @@ new turn instead of stale closure`.
 
 ## native-tools-injection-independent
 
-- **What:** `bootstrap.ts` sets the native Paseo tool catalog's master switch with
-  `isNativePaseoToolsEnabled(mcpEnabled)` (`native-tools-gate.ts`) at startup, at the MCP mount
-  and in both live field-change handlers (`mcp.enabled`, `mcp.injectIntoAgents`). Upstream
-  ties it to MCP injection (`mcpEnabled && mcp.injectIntoAgents !== false`).
-- **Why:** the room serves each seat its own caller-scoped MCP server and runs injection off.
-  With the catalog tied to injection, `AgentManager.prepareSessionConfig` stores
-  `{ enabled: false }` as every new agent's Paseo tool policy, and the caller-scoped server,
-  which builds its catalog from that stored policy, serves no tools at all. The per-provider
-  `paseoTools` policy is a second gate on top and cannot undo it.
-- **Tests:** `native-tools-gate.airoom.test.ts` starts a daemon with injection off and reads the
-  launch context of a new agent after each change: at start, after injection is turned on and
-  off by a config patch, after `mcp.enabled` is turned off and on by a config reload. A unit row
-  keeps an absent `mcp.enabled` enabled, and a read of `bootstrap.ts` checks every switch's
-  argument, because the plugin provider runtime's catalog switch has no observable here: a
-  behaviour-equivalent re-coupling of that switch alone passes every test.
-- **Retire when:** upstream decouples the catalog from injection; delete the marker sites and
-  `native-tools-gate.ts`.
+- **What:** the native Paseo tool catalog follows `mcp.enabled` alone, and "Enable tools"
+  (`tools.enabled`, #11189, which a config without it reads from the legacy
+  `mcp.enabled && mcp.injectIntoAgents`) decides only whether the daemon's MCP server is injected
+  into an agent. Upstream makes that one switch govern both: `AgentManager.paseoToolsEnabled` gates
+  the catalog and the injected URL in `prepareSessionConfig`, and `createPaseoToolCatalog` drops
+  every agent-scoped tool but `speak` when `tools.enabled` is false. The patch keeps three things
+  apart:
+  - `bootstrap.ts` sets `setPaseoToolsEnabled` and the plugin provider runtime's catalog switch
+    with `isNativePaseoToolsEnabled(mcpEnabled)` (`native-tools-gate.ts`) at startup and in
+    `syncAgentToolsState`, which every live change runs (`mcp.enabled`, `tools`, the legacy
+    `mcp.injectIntoAgents` and `browserTools.enabled`);
+  - `syncAgentToolsState` and the startup set `AgentManager.setPaseoToolsInjected(mcpEnabled &&
+tools.enabled)`, and `prepareSessionConfig` injects the general tools' MCP server only while it
+    is on; voice keeps upstream's injection whatever the policy (#11161);
+  - the catalog every agent's tools are built from (`createAgentToolHostDependencies`) takes
+    `nativePaseoToolsConfig`: upstream's tool groups, with `enabled` from `mcp.enabled`.
+- **Why:** the room serves each seat its own caller-scoped MCP server (`/mcp/agents`) and runs
+  injection off. On stock v0.19.0, `daemon.mcp.injectIntoAgents: false` reads as
+  `tools.enabled: false`: every new agent's stored policy is `{ enabled: false }`, and the
+  caller-scoped server serves `speak` alone. Setting `daemon.tools.enabled: true` instead turns
+  injection on with the tools, because it is the same switch. The per-provider `paseoTools` policy
+  is a second gate on top and cannot undo either.
+- **What a voice agent sees:** with MCP on and injection off, voice mode's injected server is
+  the agent's own caller-scoped route, which serves its whole catalog beside `speak`; upstream
+  serves `speak` alone there.
+- **Tests:** `native-tools-gate.airoom.test.ts` starts a daemon with injection off and, after each
+  change, launches a Claude agent with native tools and a Codex agent without them: the first
+  must hold `send_agent_prompt` in its catalog exactly while MCP is enabled, the second must
+  carry the injected `paseo` server exactly while injection is on (a native-tools launch strips
+  that server, so injection shows only on the second). The changes: at start, injection turned
+  on and off by a config patch, `mcp.enabled` turned off and on by a config reload. A unit row
+  keeps an absent `mcp.enabled` enabled. `agent-mcp.e2e.test.ts`' voice row under the default
+  config is adapted in place. The startup switch and the plugin provider runtime's switch have no
+  observable: `syncAgentToolsState` runs at listen, before any agent launches, and a mutant of
+  the startup line survives.
+- **Retire when:** upstream gates the catalog apart from injection; delete the marker sites and
+  `native-tools-gate.ts`. Retiring by decision instead, with the room setting
+  `daemon.tools.enabled`, gives every agent the injected server.
 
 ## codex-foreground-release
 
@@ -516,7 +568,8 @@ new turn instead of stale closure`.
   `interrupt()` that arrives while `startTurn` is still preparing mark the start cancelled and
   wait for it. The teardown wait tracks `activeForegroundTurnId` only, so a second start that
   overlaps one in flight still refuses, as upstream's does. #11152 (ACP, merged after v0.18.1)
-  changes `agent-manager.ts` and its tests: read it against `cancelAgentRunNow` at the next sync.
+  changes `agent-manager.ts` and its tests; at v0.19.0 the force-cancel release still sits in
+  `cancelAgentRunNow` and its row passes.
 - **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel, a
   disposed client and an interrupt of an accepted turn it never identified, and a replace waits
   for the teardown. Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
@@ -533,69 +586,6 @@ no turn was ever identified`, `keeps the foreground slot when the turn was ident
 turn was ever identified` sets the slot with no pending identification, a state `startTurn`
   never produces; the real sequence is `acknowledges interruption when the accepted turn
 terminates before identification`, where the turn ends.
-
-## pi-capture-rejection-observed
-
-- **What:** `waitForExtensionResult` (`providers/pi/agent.ts`) attaches a no-op `catch` to the
-  pending extension result before it returns it. Its two callers are `requestEntryCapture`
-  (history reads and rewind's capture) and `runPiTreeExtensionCommand` (rewind's `navigateTree`).
-- **Why:** each caller starts waiting for the extension result, then awaits
-  `runtimeSession.prompt`, and awaits the result only after that. When the prompt rejects,
-  nothing awaits the pending result. `close()` rejects it then, and a history read's `finally`
-  calls `close()` (#8554), and so does the extension timeout. The daemon worker treats an
-  unhandled rejection as fatal: it logs "Unhandled promise rejection — daemon crashing" and
-  exits (`daemon-worker.ts`), taking every seat's runtime with it. The `catch` observes the
-  rejection, and the `await` that follows still throws when it is reached.
-- **Tests:** `providers/pi/agent.test.ts`, describe `PiRpcAgentSession entry capture rejection`:
-  `a capture prompt that rejects before a history read leaves no unhandled rejection when the
-runtime closes` drives a history-purpose resume whose capture prompt rejects, and asserts that
-  the read rejects, that upstream's `finally` closed the runtime once, and that no
-  `unhandledRejection` reached the process; `a tree navigation prompt that rejects during a
-rewind leaves no unhandled rejection when the runtime closes` does the same for rewind's
-  `navigateTree`.
-- **Retire when:** upstream observes the pending result from the moment it is created, in
-  `waitForExtensionResult` or in both callers, while the prompt is still sent first and each
-  caller's `await` still rejects. The extension's command handler, which the prompt itself
-  invokes, produces the result, so awaiting the result before the prompt is sent waits until the
-  extension timeout. Issue
-  [#11315](https://github.com/getpaseo/paseo/issues/11315) reports it, open. PR
-  [#4473](https://github.com/getpaseo/paseo/pull/4473) (open) reads pi history without a runtime,
-  which retires only the history-read caller; rewind's still needs the observer.
-
-## agent-message-raw-body
-
-- **What:** `formatAgentMessage` (`agent-messages/envelope.ts`) writes the body of every
-  agent-sent envelope, `agent-message` and every `agent-notification`, as the sender's bytes,
-  and marks the envelope `body="raw"`, after every upstream attribute (`event` included).
-  Upstream XML-escapes every body, so the model receives `&lt;sha&gt;` and `&amp;&amp;` and can
-  run the entity form as a command.
-- **The one escape kept:** only the envelope's own tag can end an envelope or open a second
-  one. A raw body turns `<` before `paseo-system` or `/paseo-system`, in any letter case, into
-  `&lt;`, and adds one `amp;` to an `&lt;` or `&amp;…lt;` already there. The entities match
-  only in lower case, the case the escape writes, so any other spelling is never touched. The
-  parser reverses exactly that escape, so every body round-trips byte for byte, and it refuses
-  a raw body that carries an unescaped envelope tag. That escape is also what lets
-  `parseAgentMessages` split a batch at a literal closing tag.
-- **What it leaves alone:** an envelope without `body="raw"` decodes as upstream wrote it, and
-  the human send path still quotes a pasted envelope as a fully escaped `user-message`. Every
-  reader goes through `parseAgentMessage`; batch parsing, plural and heartbeat projection are
-  upstream's. A `change-request-update` envelope (#10148) keeps the full escape and no marker:
-  the daemon writes it from a forge, not from an agent sender. Its `source-url` stays an
-  XML-escaped attribute.
-- **Known limit:** a daemon without this patch reads raw history as XML: a body with a raw
-  `<`, `>` or bare `&` falls back to a plain user row without its sender. A cross-host send
-  carries no envelope: the receiving daemon formats it (`host-operations/index.ts`,
-  `agent-messages/delivery.ts`), so a patched sender to an unpatched receiver gets the
-  receiver's escaping, and the limit is only about an unpatched parser reading raw history.
-- **Upstream assertions adapted:** `connected-hosts/hosts.e2e.test.ts` (the remote report
-  arrives as `REMOTE_REPORT <ready>`) and the two exact envelopes in
-  `agent-messages/delivery.test.ts`'s batch case, each with a comment naming the patch.
-  `agent-manager.test.ts`'s escaped envelope is a deliberate legacy input and stays.
-- **Tests:** `agent-message-raw-body.airoom.test.ts` drives `formatAgentMessage`,
-  `parseAgentMessage` and `prepareAgentMessage` through the `agent-messages/index.ts` barrel,
-  the same rows as the upstream PR's `agent-prompt.test.ts`, a raw-body row for #10864's
-  `event="message"` notice, and a row that keeps a change-request update fully escaped and
-  round-trips it.
 
 ## agent-send-interrupt
 
@@ -653,7 +643,9 @@ rewind leaves no unhandled rejection when the runtime closes` does the same for 
   the remote route's three rows are `hosts.e2e.test.ts`' `remote %s agent send to an archived
 agent starts its turn`, both kept from the retired `archived-out-of-band-declines`.
   `daemon-e2e/agent-message-behaviors.test.ts` stays upstream's and checks the scope: a raw
-  RPC omission still queues. `skills/paseo/SKILL.md`, `public-docs/cli.md`,
+  RPC omission still queues. The two queue rows of `daemon-restart-resume.e2e.test.ts` (`a queued
+  agent message survives a restart and runs before its finish notice` and `Stop holds the queue
+  and its finish notice across a restart until the next prompt`) ask for `queue` explicitly. `skills/paseo/SKILL.md`, `public-docs/cli.md`,
   `public-docs/orchestration-workflows.md`, `public-docs/mcp.md`, their `zh-CN` copies,
   `docs/agent-lifecycle.md` and `docs/glossary.md` state the default.
 
@@ -701,12 +693,16 @@ agent starts its turn`, both kept from the retired `archived-out-of-band-decline
   a compaction as a turn and refuses a `turn/start` during it (`activeTurnNotSteerable`, turn
   kind `compact`), but announces that turn only after answering `thread/compact/start`, so
   upstream's manager reads the agent idle in between and starts the batch into the refusal.
-  `deliver` hands a batch back only for a busy error, and this one reaches `fail`: every message
-  is lost. It hits a closed agent, which the command loads, and an idle open one alike.
+  Through v0.18 the refusal reached `fail` and every message was lost. Since #11424 the queued
+  start wait turns it into `AgentTurnStartRejectedError` (`waitForQueuedRunStart` in
+  `agent-prompt.ts`), and `deliver` hands the batch back and holds the queue for the recipient's
+  next prompt: nothing is lost, but nothing arrives once the compaction ends, and the caller that
+  queued the batch is not told. It hits a closed agent, which the command loads, and an idle open
+  one alike.
 - **Why not reclassify the refusal:** a provider error thrown from `startTurn` does not reach
   `deliver` as itself. `ForegroundPromptStart` rejects the dispatch's `started` with a new
-  `Error` carrying only the message (`agent-run-state.ts`), so a provider-thrown
-  `AgentTurnBusyError` reads as a failure. The manager also records the prompt rejected and a
+  `Error` carrying only the message (`agent-run-state.ts`), which the queued start wait reads as a
+  refused start, not as a busy recipient. The manager also records the prompt rejected and a
   failed turn on the way. The reservation keeps the batch from being started at all.
 - **The wake-up:** none of the patch's own on the success path. The announced turn takes over
   the reserved run (`trackAutonomousRun` returns it), and the turn's end settles it and emits
@@ -715,7 +711,7 @@ agent starts its turn`, both kept from the retired `archived-out-of-band-decline
   the handler's end releases the reservation after draining the session's events and emits
   the idle state itself.
 - **Known limits:** a Codex that announces nothing within 10 s is read idle again, and a batch
-  started before the late announcement is refused and lost, as upstream. Codex's handler holds
+  started before the late announcement is refused and held for the next prompt, as upstream. Codex's handler holds
   the agent's foreground lane while it waits, so a Stop sent during the wait runs after it, at
   most 10 s later. No reservation is taken when the agent already has a run: the batch waits
   for that run. Only Codex's `/compact` sets `startsTurn`; pi's and omp's out-of-band commands
@@ -728,9 +724,10 @@ out-of-band Codex compaction`: the real Codex session against the fake app-serve
   `interrupt` `/compact`, and assert both kept while it runs, then one `turn/start` carrying
   both in order after it ends. A third row has Codex refuse the compaction and asserts the
   batch delivered once.
-- **Retire when:** upstream keeps a waiting batch that a running compaction refuses: it counts
-  the compaction as a run from the command's acceptance, or retries a `turn/start` the
-  compaction refused once the compaction ends. Issue
+- **Retire when:** upstream delivers a waiting batch that a running compaction refused once the
+  compaction ends: it counts the compaction as a run from the command's acceptance, or retries a
+  `turn/start` the compaction refused once the compaction ends. Holding the batch for the next
+  prompt (#11424, v0.19.0) is not that. Issue
   [#11278](https://github.com/getpaseo/paseo/issues/11278) asks for it; it is open, labelled p1
   and needs-maintainer. The bot reproduced the loss on v0.18.1 and on `main` only when it delayed
   Codex's turn notifications by 1.5 s; with normal timing on `main`, compaction finished and both
@@ -801,6 +798,11 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/180012.txt) ;;
         fastlane/metadata/android/en-US/changelogs/180013.txt) ;;
         fastlane/metadata/android/en-US/changelogs/180014.txt) ;;
+        # Added for v0.19.0: the four Android changelogs of the 0.19.0 cut.
+        fastlane/metadata/android/en-US/changelogs/190001.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190002.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190003.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190004.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;
@@ -821,10 +823,10 @@ upstream_gate "$(git rev-parse upstream/main)" "$UPSTREAM_OID" "${UPSTREAM_TAG:-
 BASE=$(git merge-base HEAD "$UPSTREAM_OID")
 
 # PREVIOUS_TARGET is the pinned target of the previous sync, named under "Current upstream
-# sync" (v0.18.1 for the next one). Set A diffs from it, not from BASE: a tag cut from another
+# sync" (v0.19.0 for the next one). Set A diffs from it, not from BASE: a tag cut from another
 # release branch than the last target makes BASE older than that target, and the diff then
 # carries the previous release branch's own commits, files no patch owns.
-PREVIOUS_TARGET=57bdc689cc2db3b310e3588cf535137114a317d4
+PREVIOUS_TARGET=8c2c5d510379de557721022f5af3c38e27960498
 
 # Set A: the files the fork changed, which is exactly what the patches own.
 git diff --name-only "$PREVIOUS_TARGET" HEAD -- packages/ | sort > /tmp/set-a.txt
@@ -880,18 +882,16 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-104 wakeup-each
+114 wakeup-each
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
-  9 agent-send-interrupt
-  6 native-tools-injection-independent
-  5 agent-message-raw-body
-  2 pi-capture-rejection-observed
+ 11 agent-send-interrupt
+  9 native-tools-injection-independent
   2 detached-arg
 ```
 
-189 sites under 9 names.
+197 sites under 7 names.
 
 Then merge and verify:
 
@@ -942,7 +942,6 @@ vt src/server/agent/create-agent/create.airoom.test.ts
 vt src/server/agent/finish-subscriptions/finish-subscriptions.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/observation-stream.airoom.test.ts
 vt src/server/native-tools-gate.airoom.test.ts
-vt src/server/agent/agent-message-raw-body.airoom.test.ts
 vt src/server/agent/host-operations/index.airoom.test.ts
 vt src/server/agent/providers/claude/agent.interrupted-turn-tasks.airoom.test.ts
 # Upstream's suites for patched files: where a patch contradicting upstream intent shows.
@@ -989,32 +988,11 @@ patch's section when it lands upstream.
 
 ### After the push
 
-A sync reaches no seat until the room activates it. The room repository (`~/Sites/AI/airoom`)
-owns each step, and its `runtime/paseo/README.md` holds the commands; this list gives the
-order, which is the safeguard:
+A sync reaches no seat until the room activates it, and the room's `paseo-upgrade` runs that
+activation one step per subcommand, in an order it enforces: `paseo-upgrade --help` is the order
+and the commands. Two facts are this repository's:
 
-1. **Land the sync** by fast-forwarding `airoom/patches` to the reviewed head.
-2. **Advance this clone's git HEAD, with the daemon still running.** No `npm` yet: `npm ci`
-   replaces `node_modules` under a running daemon. Seats reach this repository's `skills/`
-   through membership links into the clone's working tree, so a skill change is live from
-   here, before any restart; read it with `git diff --name-only <old-revision>..HEAD --
-skills/`, and open no seat until the restart is done.
-3. **Merge and publish the room PR** that moves `runtime/paseo/revision.json` to the new head
-   and carries the room code the new daemon needs, the recorder's plugin range first.
-   `room-seat-preflight` compares this clone's HEAD with `revision.json`, so it passes against
-   the daemon still running the old build.
-4. **Stop, build, start.** The room's `AGENTS.md` R3 applies before the stop: every active
-   schedule targeting a seat the stop closes is dispositioned. Stop through the room
-   entrypoint (`paseo-daemon.sh stop`), run `npm ci --ignore-scripts`, `npm run postinstall`,
-   `npm run build:server && npm run build:daemon-web-ui`, write the daemon config the new
-   build needs (the room's `daemon-config-sync --write`; since v0.14 it carries
-   `agents.idleRuntimeCleanup`, which a v0.12 daemon refuses to load, so it is written only
-   after the stop), then `paseo-daemon.sh start`.
-5. **Read the running version.** `paseo daemon status` and the daemon log's `daemonVersion`
-   must name the new release. The preflight in step 3 read HEAD only, so this read is what
-   catches a start that served the old build.
-
-The room publishes before the stop, not after it, because the daemon serves whatever
-`packages/server/dist` holds at start and loads the room's plugins then: its first start
-must find room code that admits it, which a revision bump published after the restart
-cannot give.
+1. **The sync lands by fast-forward** of `airoom/patches` to the reviewed head.
+2. **Skills go live when the clone advances, before any restart.** Seats reach this repository's
+   `skills/` through membership links into the live clone's working tree; read the change with
+   `git diff --name-only <old-revision>..HEAD -- skills/`.

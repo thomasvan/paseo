@@ -4,6 +4,8 @@ export type FinishObservationResult = WaitForFinishResult & {
   reason?: "was canceled" | "host unreachable" | "host removed";
   /** The idle child's background work changed without a turn ending. */
   workChanged?: true;
+  /** The child already reported to its caller at the end of this turn with no further tool work. */
+  reportedToCaller?: boolean;
   /** AIROOM-PATCH(wakeup-each): a turn was observed after the previous terminal and before this one. */
   turnObserved?: boolean;
 };
@@ -20,7 +22,8 @@ export function createObservationBuffer(signal: AbortSignal) {
   // end: it never takes a turn's stamp, a real terminal replaces a queued one, and it is dropped
   // behind a queued real terminal, whose decision reads the work as it is then.
   const terminals: Array<{ result: FinishObservationResult; turns: number }> = [];
-  let terminalSeen = false;
+  /** A turn end arrived from the stream; the initial wait can only repeat it. */
+  let ended = false;
   let turns = 0;
   let pushedTurns = 0;
   let consumedTurns = 0;
@@ -58,7 +61,7 @@ export function createObservationBuffer(signal: AbortSignal) {
       } else {
         terminals.push({ result: { ...result, turnObserved: turns > pushedTurns }, turns });
         pushedTurns = turns;
-        terminalSeen = true;
+        ended = true;
       }
     }
     wake?.();
@@ -74,8 +77,7 @@ export function createObservationBuffer(signal: AbortSignal) {
         if (pendingPermissions.length)
           push({ ...result, final: { ...result.final, pendingPermissions } });
       } else if (
-        // AIROOM-PATCH(wakeup-each): a baseline after any streamed terminal, consumed or not, repeats it.
-        !terminalSeen &&
+        !ended &&
         result.final?.status !== "running" &&
         result.final?.status !== "initializing"
       )

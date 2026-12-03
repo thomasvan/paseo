@@ -50,7 +50,7 @@ export function addSendOptions(cmd: Command): Command {
     .addOption(
       new Option(
         "--behavior <behavior>",
-        "What happens to a running turn. From an agent (PASEO_AGENT_ID set): interrupt (default) replaces it, queue waits for it to end, steer joins it. From a person: interrupt (default) or steer",
+        "What happens to a running turn. From an agent (PASEO_AGENT_ID set): interrupt (default) replaces it, queue waits for it to end, steer joins it. From a person: interrupt (default), steer, or queue",
       ).choices(["queue", "steer", "interrupt"]),
     )
     .option("--no-wait", "Return immediately without waiting for completion");

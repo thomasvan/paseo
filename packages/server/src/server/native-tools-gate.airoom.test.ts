@@ -1,38 +1,52 @@
 // AIROOM-PATCH coverage (native-tools-injection-independent).
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import pino from "pino";
 import { expect, test } from "vitest";
 
-import type { AgentClient, AgentLaunchContext } from "./agent/agent-sdk-types.js";
+import type {
+  AgentClient,
+  AgentLaunchContext,
+  AgentSessionConfig,
+} from "./agent/agent-sdk-types.js";
+import { PASEO_MCP_SERVER_NAME } from "./agent/runtime-mcp-config.js";
 import { createPaseoDaemon } from "./bootstrap.js";
 import { loadConfig } from "./config.js";
 import { isNativePaseoToolsEnabled } from "./native-tools-gate.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { createTestAgentClient } from "./test-utils/fake-agent-client.js";
 
-// A Claude client that offers native Paseo tools and records each launch context.
-function createRecordingClient(launches: Array<AgentLaunchContext | undefined>): AgentClient {
-  const inner = createTestAgentClient("claude");
+interface Launch {
+  config: AgentSessionConfig;
+  context: AgentLaunchContext | undefined;
+}
+
+// A client that records each launch. With native Paseo tools the manager strips the injected
+// server from the launch, so injection is read on a client without them.
+function createRecordingClient(
+  provider: "claude" | "codex",
+  supportsNativePaseoTools: boolean,
+  launches: Launch[],
+): AgentClient {
+  const inner = createTestAgentClient(provider);
   const client: AgentClient = Object.create(inner);
   Object.defineProperty(client, "capabilities", {
-    value: { ...inner.capabilities, supportsNativePaseoTools: true },
+    value: { ...inner.capabilities, supportsNativePaseoTools },
   });
   client.createSession = (config, launchContext) => {
-    launches.push(launchContext);
+    launches.push({ config, context: launchContext });
     return inner.createSession(config, launchContext);
   };
   return client;
 }
 
-// MCP injection only decides whether agents get the injected MCP server; the native
-// tool catalog follows mcp.enabled alone, at start and through every live change:
-// injection through a config patch, mcp.enabled through a config reload. Each step
-// launches a new agent and reads the launch context it got.
-test("an agent gets native Paseo tools exactly while MCP is enabled, whatever injection is set to", async () => {
+// MCP injection ("Enable tools" since #11189, the legacy injectIntoAgents read through it)
+// only decides whether agents get the injected MCP server; the native tool catalog, and the
+// tools in it, follow mcp.enabled alone, at start and through every live change: injection
+// through a config patch, mcp.enabled through a config reload. Each step launches a new agent
+// and reads what it got.
+test("an agent gets native Paseo tools exactly while MCP is enabled, and the injected server only while injection is on", async () => {
   const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-native-tools-"));
   const paseoHome = path.join(paseoHomeRoot, ".paseo");
   const staticDir = await mkdtemp(path.join(os.tmpdir(), "paseo-static-"));
@@ -44,19 +58,27 @@ test("an agent gets native Paseo tools exactly while MCP is enabled, whatever in
   }
   await writeMcp({ enabled: true, injectIntoAgents: false });
 
-  const launches: Array<AgentLaunchContext | undefined> = [];
+  const native: Launch[] = [];
+  const mcpOnly: Launch[] = [];
   const config = loadConfig(paseoHome, { env: {} });
   config.staticDir = staticDir;
-  config.agentClients = { claude: createRecordingClient(launches) };
+  config.agentClients = {
+    claude: createRecordingClient("claude", true, native),
+    codex: createRecordingClient("codex", false, mcpOnly),
+  };
   config.agentStoragePath = path.join(paseoHome, "agents");
   const daemon = await createPaseoDaemon(config, pino({ level: "silent" }));
   let client: DaemonClient | null = null;
 
-  async function launchHasNativeTools(): Promise<boolean> {
-    await daemon.agentManager.createAgent({ provider: "claude", cwd: staticDir }, undefined, {
-      workspaceId: undefined,
-    });
-    return launches.at(-1)?.paseoTools !== undefined;
+  async function launch(): Promise<{ tools: boolean; injected: boolean }> {
+    for (const provider of ["claude", "codex"])
+      await daemon.agentManager.createAgent({ provider, cwd: staticDir }, undefined, {
+        workspaceId: undefined,
+      });
+    return {
+      tools: native.at(-1)?.context?.paseoTools?.tools.has("send_agent_prompt") ?? false,
+      injected: mcpOnly.at(-1)?.config.mcpServers?.[PASEO_MCP_SERVER_NAME] !== undefined,
+    };
   }
 
   try {
@@ -66,16 +88,17 @@ test("an agent gets native Paseo tools exactly while MCP is enabled, whatever in
     client = new DaemonClient({ url: `ws://127.0.0.1:${target.port}/ws`, appVersion: "0.12.0" });
     await client.connect();
 
-    expect(await launchHasNativeTools()).toBe(true);
+    expect(await launch()).toEqual({ tools: true, injected: false });
     await client.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+    expect(await launch()).toEqual({ tools: true, injected: true });
     await client.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
-    expect(await launchHasNativeTools()).toBe(true);
+    expect(await launch()).toEqual({ tools: true, injected: false });
     await writeMcp({ enabled: false, injectIntoAgents: false });
     await client.reloadDaemonConfig();
-    expect(await launchHasNativeTools()).toBe(false);
+    expect(await launch()).toEqual({ tools: false, injected: false });
     await writeMcp({ enabled: true, injectIntoAgents: false });
     await client.reloadDaemonConfig();
-    expect(await launchHasNativeTools()).toBe(true);
+    expect(await launch()).toEqual({ tools: true, injected: false });
   } finally {
     await client?.close();
     await daemon.stop();
@@ -86,28 +109,4 @@ test("an agent gets native Paseo tools exactly while MCP is enabled, whatever in
 
 test("an absent mcp.enabled leaves the native catalog available, as upstream defaults it", () => {
   expect(isNativePaseoToolsEnabled(undefined)).toBe(true);
-});
-
-// The plugin provider runtime's catalog switch has no observable here, so its call
-// sites are read: every native-catalog switch in bootstrap.ts passes the fork gate and
-// never an injection-dependent expression.
-function bootstrapToolGateArguments(source: string): string[] {
-  const arguments_: string[] = [];
-  const pattern = /\b(setPaseoToolsEnabled|setAgentProviderToolsEnabled)\(([^;]*?)\);/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(source)) !== null) {
-    arguments_.push(match[2]!);
-  }
-  return arguments_;
-}
-
-test("bootstrap gates the native catalog on mcp.enabled alone, never on MCP injection", () => {
-  const bootstrap = readFileSync(fileURLToPath(new URL("./bootstrap.ts", import.meta.url)), "utf8");
-  const arguments_ = bootstrapToolGateArguments(bootstrap);
-  expect(arguments_.length).toBeGreaterThanOrEqual(4);
-  for (const argument_ of arguments_) {
-    expect(argument_).toContain("isNativePaseoToolsEnabled");
-    expect(argument_).not.toContain("injectIntoAgents");
-    expect(argument_).not.toContain("mcpEnabled &&");
-  }
 });

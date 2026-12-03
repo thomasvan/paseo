@@ -8,7 +8,6 @@ import type { AgentMessageDelivery } from "../agent-messages/index.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { getCreatorAddressFromLabels } from "../creator-mark.js"; // AIROOM-PATCH(wakeup-each)
 import {
-  endsSubscription,
   formatFinishNotificationBody,
   finishNotificationEvents,
   type FinishNotificationReason,
@@ -16,9 +15,11 @@ import {
 import {
   createFollowing,
   FOLLOW_LIMIT,
+  type Decision,
   type FollowOutcome,
   type Notice,
 } from "./internal/following.js";
+import { createReportTracker, type ReportTracker } from "./internal/report-tracker.js";
 export { createJsonFinishSubscriptionStore } from "./internal/json-store.js";
 
 export interface FinishSubscription {
@@ -29,10 +30,12 @@ export interface FinishSubscription {
   /** Creation subscriptions stop reporting after the child is detached. */
   requireParentOwnership?: boolean;
   /**
-   * Set once the child ended a turn while it was still working and the caller was told so.
-   * The subscription then follows the child until it settles or the follow limit passes.
+   * Set once the child ended a turn with work pending that will start its next turn. The
+   * subscription then follows the child silently until it settles or the follow limit passes.
    */
   followingSince?: string;
+  /** The agent message whose completion this reports. Withdrawing it ends the subscription. */
+  messageId?: string;
   /**
    * AIROOM-PATCH(wakeup-each): the watch re-armed after it settled and waits for the child's next
    * turn. Absent means the gate is open, as for a fresh registration or a record upstream wrote.
@@ -63,14 +66,24 @@ export interface FinishObservationSession {
    */
   state?(): Promise<WaitForFinishResult["final"]>;
 }
+/** What finish subscriptions need from message delivery. */
+export type FinishMessages = Pick<
+  AgentMessageDelivery,
+  "dispatchOf" | "enqueue" | "hasPending" | "onEnqueued" | "waitForDispatch"
+>;
+export type FinishObservationReportTracker = Pick<ReportTracker, "onActivity" | "isReported">;
 export interface FinishObservation {
-  open(subscription: FinishSubscription, signal: AbortSignal): Promise<FinishObservationSession>;
+  open(
+    subscription: FinishSubscription,
+    signal: AbortSignal,
+    reportTracker?: FinishObservationReportTracker,
+  ): Promise<FinishObservationSession>;
   /** The child's own pending work. Empty when its host cannot tell, as for remote children. */
   pendingWork(subscription: FinishSubscription): readonly PendingWork[];
 }
 interface Dependencies extends FinishObservation {
   store: FinishSubscriptionStore;
-  messages(): AgentMessageDelivery;
+  messages(): FinishMessages;
   callerIsActive(agentId: string): Promise<boolean>;
   /**
    * AIROOM-PATCH(wakeup-each): archive state from agent storage, because the live closed payload
@@ -80,7 +93,7 @@ interface Dependencies extends FinishObservation {
   serverId: string;
   logger: Logger;
   retryDelayMs?: number;
-  /** How long a child that is still working is followed before the subscription gives up. */
+  /** How long a child with pending work is followed before its last reply is reported. */
   followLimitMs?: number;
 }
 export interface FinishRegistration {
@@ -97,6 +110,8 @@ export interface FinishSubscriptions {
     input: Omit<FinishSubscription, "id">,
     pendingDispatch?: boolean,
   ): Promise<FinishRegistration>;
+  /** The message was withdrawn before delivery, so there is no completion to report. */
+  withdraw(messageId: string): Promise<void>;
   /**
    * AIROOM-PATCH(wakeup-each): ends every watch of this caller on this child, pending, following
    * or waiting, and removes its stored records. Serialized with registration, so it ends the
@@ -122,6 +137,7 @@ interface Watch {
   awaiting: boolean;
   /** AIROOM-PATCH(wakeup-each): one last attempt at a gate-open write still owed, before close. */
   flushGate?(): Promise<void>;
+  reportTracker: ReportTracker;
   task?: Promise<void>;
   /** Decides a followed child's state again; see `createFollowing`. */
   recheck?(): void;
@@ -147,8 +163,29 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   const watches = new Map<string, Set<Watch>>();
   let closed = false;
   let recovering = true;
+  let unsubscribeEnqueued: (() => void) | undefined;
   const registering = new Map<string, number>();
   let mutations = Promise.resolve();
+  function normalizeServerId(serverId: string | undefined): string | undefined {
+    return serverId === deps.serverId ? undefined : serverId;
+  }
+  function ensureMessageSubscription(): void {
+    if (unsubscribeEnqueued || closed) return;
+    unsubscribeEnqueued = deps.messages().onEnqueued(({ recipientId, source }) => {
+      if (source?.kind !== "agent-message") return;
+      const group = watches.get(
+        key({
+          callerAgentId: recipientId,
+          childAgentId: source.agentId,
+          serverId: normalizeServerId(source.serverId),
+        }),
+      );
+      if (!group) return;
+      for (const watch of group) {
+        if (!watch.pending) watch.reportTracker.markReported();
+      }
+    });
+  }
   function serialize<T>(action: () => Promise<T>): Promise<T> {
     const result = mutations.then(action);
     mutations = result.then(
@@ -170,6 +207,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       decide,
       // AIROOM-PATCH(wakeup-each): the gate starts waiting only if every record in the group awaits.
       awaiting: !pending && records.every((record) => record.awaitingTurn === true),
+      reportTracker: createReportTracker({ remote: Boolean(records[0]!.serverId) }),
     };
     const group = watches.get(key(records[0]!)) ?? new Set<Watch>();
     group.add(watch);
@@ -204,6 +242,48 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   async function remove(watch: Watch): Promise<void> {
     // Only IDs captured by this observer are eligible; newer registrations survive.
     for (const record of watch.records) await deps.store.remove(record.id);
+  }
+  /** A watch that supersedes its group's older ones once its prompt is dispatched. */
+  function attachPending(record: FinishSubscription): FinishRegistration {
+    const predecessors = [...(watches.get(key(record)) ?? [])];
+    const watch = attach([record], true);
+    const group = watches.get(key(record))!;
+    return {
+      accept() {
+        if (!watch.pending || closed) return;
+        watch.pending = false;
+        for (const prior of predecessors) stop(prior, group);
+        watch.decide(true);
+        void serialize(async () => {
+          for (const prior of predecessors) await remove(prior);
+        }).catch((error) =>
+          deps.logger.error({ err: error }, "Failed to remove superseded finish subscriptions"),
+        );
+      },
+      reject: () =>
+        serialize(async () => {
+          await remove(watch);
+          stop(watch, group);
+        }),
+    };
+  }
+  /** A subscription whose prompt is still queued waits for it, as it did before the restart. */
+  function restore(records: FinishSubscription[]): void {
+    const queued = records.flatMap((record) => {
+      if (record.serverId || !record.messageId) return [];
+      const dispatched = deps.messages().dispatchOf(record.childAgentId, record.messageId);
+      return dispatched ? [{ record, dispatched }] : [];
+    });
+    const accepted = records.filter((record) => !queued.some((entry) => entry.record === record));
+    if (accepted.length) attach(accepted, false);
+    for (const { record, dispatched } of queued) {
+      const registration = attachPending(record);
+      void dispatched
+        .then(registration.accept, registration.reject)
+        .catch((error) =>
+          deps.logger.error({ err: error }, "Failed to remove rejected finish subscription"),
+        );
+    }
   }
   async function delay(signal: AbortSignal, attempt: number): Promise<void> {
     try {
@@ -289,6 +369,15 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     if (result.status === "permission") return "needs permission";
     return result.reason ?? "finished";
   }
+  /** Interim notices repeat, so each is its own message. */
+  function noticeId(
+    record: FinishSubscription,
+    notice: Notice,
+    permissionId: string | undefined,
+  ): string | undefined {
+    if (permissionId) return `${record.id}:permission:${permissionId}`;
+    return notice.pendingWork ? undefined : `${record.id}:final`;
+  }
   async function deliver(
     record: FinishSubscription,
     notice: Notice,
@@ -305,16 +394,20 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (signal.aborted) return;
       if (request && permissions.has(request.id)) continue;
       const title = result?.final?.title ?? record.childAgentId;
-      const receipt = deps.messages().enqueue({
+      const receipt = await deps.messages().enqueue({
         recipientId: record.callerAgentId,
-        prompt: formatFinishNotificationBody({
+        // A restart can observe the same outcome again while its notice is still queued.
+        // Naming the notice after the outcome makes that the same message.
+        messageId: noticeId(record, notice, request?.id),
+        text: formatFinishNotificationBody({
           childAgentId: record.childAgentId,
           serverId: record.serverId ?? deps.serverId,
           title,
           reason,
           lastAssistantMessage: result?.lastMessage ?? null,
           permissionRequest: request,
-          pendingWork: notice.work,
+          pendingWork: notice.pendingWork,
+          followLimit: notice.followLimit,
           continues, // AIROOM-PATCH(wakeup-each)
         }),
         source: {
@@ -328,10 +421,14 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         activeTurnBehavior: "queue",
         unarchive: false,
       });
+      const acknowledge = () => {
+        if (request) permissions.add(request.id);
+      };
       acknowledgments.push(
-        receipt.dispatched.then(() => {
-          if (request) permissions.add(request.id);
-          return undefined;
+        receipt.dispatched.then(acknowledge, (error) => {
+          // A withdrawn notice was removed on purpose. Sending it again would undo that.
+          if (!(error instanceof DOMException) || error.name !== "AbortError") throw error;
+          acknowledge();
         }),
       );
     }
@@ -378,7 +475,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   async function run(watch: Watch, group: Set<Watch>): Promise<void> {
     const signal = watch.controller.signal;
     if (!(await watch.decision) || signal.aborted) return;
-    const record = {
+    // AIROOM-PATCH(wakeup-each): `let`, because a re-arm gives the watch a fresh record.
+    let record = {
       ...watch.records[0]!,
       requireParentOwnership: watch.records.every(
         (intent) => intent.requireParentOwnership === true,
@@ -466,12 +564,15 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           followed = true;
         }),
     };
+    /** AIROOM-PATCH(wakeup-each): one follow per cycle; a re-arm starts the next one. */
     function createCycle() {
       return createFollowing({
         records: watch.records,
         store: followStore,
         limitMs: deps.followLimitMs ?? DEFAULT_FOLLOW_LIMIT_MS,
         pendingWork: () => pendingWork(record),
+        reportedToCaller: () => watch.reportTracker.isReported(),
+        onTurnCompleted: () => watch.reportTracker.onActivity({ type: "turn_completed" }),
         reasonFor,
       });
     }
@@ -482,9 +583,12 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
      * next turn instead of ending. Serialized behind registration and supersession, and
      * abort-checked, so a superseded or cancelled watch's late write cannot bring back a record
      * that `accept` or `cancel` removed. The re-armed record carries no `followingSince`, so the
-     * follow limit never runs on a watch that is only idle.
+     * follow limit never runs on a watch that is only idle, and no `messageId`, because the
+     * message it named has been delivered. It takes a fresh id, one per outcome so a retry after
+     * a failed removal rewrites the same record: upstream names a final notice after its record,
+     * and the next cycle's notice is another message.
      */
-    async function rearm(): Promise<void> {
+    async function rearm(id: string): Promise<void> {
       await serialize(async () => {
         if (signal.aborted) return;
         // A kept read that already took a terminal after a turn holds that turn: the record stays
@@ -495,15 +599,22 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         const {
           requireParentOwnership: _captured,
           followingSince: _followed,
+          messageId: _delivered,
           ...kept
         } = watch.records[0]!;
         const next = gated(
-          record.requireParentOwnership ? { ...kept, requireParentOwnership: true } : kept,
+          {
+            ...kept,
+            id,
+            ...(record.requireParentOwnership ? { requireParentOwnership: true } : {}),
+          },
           awaitingTurn,
         );
         await deps.store.put(next);
-        for (const other of watch.records.slice(1)) await deps.store.remove(other.id);
+        for (const previous of watch.records) await deps.store.remove(previous.id);
         replaceRecords([next]);
+        record = { ...record, id: next.id };
+        delete record.messageId;
         // After a re-arm each queued terminal is judged by its own turn stamp, never by a turn
         // that is merely pending: a repeat of the settled turn can still be queued ahead of a
         // later turn's finish.
@@ -525,21 +636,20 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       return !result.turnObserved;
     }
     /**
-     * AIROOM-PATCH(wakeup-each): a delivered `finished`, follow-limit notice or `was closed` of a
-     * child that is not archived re-arms when the child is the caller's own, as it stands when this
-     * is decided (`childNow`): a detach, a reparent or a label patch since the terminal counts.
+     * AIROOM-PATCH(wakeup-each): a settled `finished` (the follow limit's included, and one left
+     * silent because the child already reported to the caller) or a `was closed` of a child that
+     * is not archived re-arms when the child is the caller's own, as it stands when this is
+     * decided (`childNow`): a detach, a reparent or a label patch since the terminal counts.
      * Every other outcome keeps upstream's remove-and-stop. Decided before delivery, so the notice
      * can say which, and again before the re-arm's write.
      */
-    async function rearms(notice: Notice | undefined): Promise<boolean> {
-      if (!notice) return false;
-      if (
-        notice.reason !== "finished" &&
-        notice.reason !== "was closed" &&
-        notice.reason !== "is still working"
-      )
-        return false;
-      const child = await childNow(notice.result);
+    async function rearms(decision: Decision, outcome: FollowOutcome): Promise<boolean> {
+      if (!decision.done) return false;
+      const { notice } = decision;
+      if (notice && notice.reason !== "finished" && notice.reason !== "was closed") return false;
+      let known = outcome === FOLLOW_LIMIT ? null : outcome;
+      if (notice) known = notice.result;
+      const child = await childNow(known);
       if (child && (await childIsArchived(record, child))) return false;
       return owned(record, child);
     }
@@ -570,10 +680,10 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     let current:
       | {
           outcome: FollowOutcome;
-          decided: boolean;
-          notice?: Notice;
+          decision?: Decision;
           sent: boolean;
           rearms?: boolean; // AIROOM-PATCH(wakeup-each)
+          rearmId?: string; // AIROOM-PATCH(wakeup-each)
         }
       | undefined;
     let remoteFailures = 0;
@@ -582,7 +692,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     async function observeNext(): Promise<FollowOutcome | undefined> {
       try {
         if (!observation) {
-          observation = await deps.open(record, signal);
+          observation = await deps.open(record, signal, watch.reportTracker);
           observation.onTurn?.(turnObserved); // AIROOM-PATCH(wakeup-each)
         }
         // AIROOM-PATCH(wakeup-each): the read a limit or a recheck won over stays the next one.
@@ -631,7 +741,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     }
     async function decide(
       outcome: FollowOutcome,
-    ): Promise<{ notice?: Notice; rearms: boolean } | "suppressed" | "gated"> {
+    ): Promise<{ decision: Decision; rearms: boolean } | "suppressed" | "gated"> {
       // A queued follow-up cannot start until the current permission is answered.
       // Its pending registration must not hold the running turn's checkpoint.
       if (outcome === FOLLOW_LIMIT || outcome.status !== "permission" || watch.pending)
@@ -639,18 +749,19 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       signal.throwIfAborted();
       if (await suppressed(record, outcome === FOLLOW_LIMIT ? undefined : outcome))
         return "suppressed";
-      // AIROOM-PATCH(wakeup-each): at the limit, ownership and archive state are the child's own.
-      if (outcome === FOLLOW_LIMIT) {
-        const notice = await following.decide(outcome);
-        return { notice, rearms: await rearms(notice) };
-      }
       // AIROOM-PATCH(wakeup-each): an archived child needs no turn: it reads `was closed` and
-      // disarms. Any other terminal the waiting gate drops is silent.
-      if (await childIsArchived(record, outcome))
-        return { notice: { reason: "was closed", result: outcome, work: [] }, rearms: false };
-      if (gatedOut(outcome)) return "gated";
-      const notice = await following.decide(outcome);
-      return { notice, rearms: await rearms(notice) }; // AIROOM-PATCH(wakeup-each)
+      // disarms. Any other terminal the waiting gate drops is silent. At the limit, ownership and
+      // archive state are the child's own.
+      if (outcome !== FOLLOW_LIMIT) {
+        if (await childIsArchived(record, outcome))
+          return {
+            decision: { notice: { reason: "was closed", result: outcome }, done: true },
+            rearms: false,
+          };
+        if (gatedOut(outcome)) return "gated";
+      }
+      const decision = await following.decide(outcome);
+      return { decision, rearms: await rearms(decision, outcome) }; // AIROOM-PATCH(wakeup-each)
     }
     /** Handles one outcome. Returns true once the subscription has ended. */
     async function step(): Promise<boolean> {
@@ -661,22 +772,24 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           await delay(signal, retries++);
           return false;
         }
-        current = { outcome, decided: false, sent: false };
+        current = { outcome, sent: false };
       }
       signal.throwIfAborted();
-      if (!current.decided) {
-        const decision = await decide(current.outcome);
-        if (decision === "suppressed") return end(false);
-        if (decision === "gated") {
+      let { decision } = current;
+      if (!decision) {
+        const decided = await decide(current.outcome);
+        if (decided === "suppressed") return end(false);
+        if (decided === "gated") {
           // AIROOM-PATCH(wakeup-each): still waiting, unless a turn came after this terminal.
           setAwaiting(!(observation?.turnPending?.() ?? false));
           current = undefined;
           return false;
         }
         watch.awaiting = false; // AIROOM-PATCH(wakeup-each): an outcome is held
-        current = { ...current, decided: true, ...decision };
+        decision = decided.decision;
+        current = { ...current, decision, rearms: decided.rearms };
       }
-      const { notice } = current;
+      const { notice, done } = decision;
       if (notice && !current.sent) {
         // AIROOM-PATCH(wakeup-each): the notice says whether the watch re-arms after it.
         await deliver(record, notice, permissions, signal, current.rearms === true);
@@ -684,11 +797,13 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         current.sent = true;
       }
       // A removal failure retries only the commit, never the already accepted callback.
-      if (notice && endsSubscription(notice.reason)) {
+      if (done) {
         // AIROOM-PATCH(wakeup-each): a storage failure retries only the re-arm, as above. Ownership
         // is read again first: a detach while the caller had not yet taken the notice ends it.
-        if (!current.rearms || !(await rearms(notice))) return end(true);
-        await rearm();
+        if (!current.rearms || !(await rearms(decision, current.outcome)))
+          return end(notice !== undefined);
+        current.rearmId ??= randomUUID();
+        await rearm(current.rearmId);
       }
       current = undefined;
       retries = 0;
@@ -724,47 +839,28 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     },
     start: () =>
       serialize(async () => {
+        ensureMessageSubscription();
         const groups = new Map<string, FinishSubscription[]>();
         for (const record of await deps.store.list()) {
           const records = groups.get(key(record)) ?? [];
           records.push(record);
           groups.set(key(record), records);
         }
-        for (const records of groups.values()) attach(records, false);
+        for (const records of groups.values()) restore(records);
         recovering = false;
       }),
     register: (input, pendingDispatch = false) => {
       registering.set(input.callerAgentId, (registering.get(input.callerAgentId) ?? 0) + 1);
       return serialize(async () => {
         if (closed) throw new Error("Finish subscriptions are closed");
+        ensureMessageSubscription();
         const record: FinishSubscription = {
           ...input,
-          serverId: input.serverId === deps.serverId ? undefined : input.serverId,
+          serverId: normalizeServerId(input.serverId),
           id: randomUUID(),
         };
         await deps.store.put(record);
-        const group = watches.get(key(record)) ?? new Set<Watch>();
-        const predecessors = [...group];
-        const watch = attach([record], true);
-        const actualGroup = watches.get(key(record))!;
-        const registration: FinishRegistration = {
-          accept() {
-            if (!watch.pending || closed) return;
-            watch.pending = false;
-            for (const prior of predecessors) stop(prior, actualGroup);
-            watch.decide(true);
-            void serialize(async () => {
-              for (const prior of predecessors) await remove(prior);
-            }).catch((error) =>
-              deps.logger.error({ err: error }, "Failed to remove superseded finish subscriptions"),
-            );
-          },
-          reject: () =>
-            serialize(async () => {
-              await remove(watch);
-              stop(watch, actualGroup);
-            }),
-        };
+        const registration = attachPending(record);
         if (!pendingDispatch) registration.accept();
         return registration;
       }).finally(() => {
@@ -773,16 +869,29 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         else registering.delete(input.callerAgentId);
       });
     },
+    withdraw: (messageId) =>
+      serialize(async () => {
+        for (const record of await deps.store.list())
+          if (record.messageId === messageId) await deps.store.remove(record.id);
+        for (const group of watches.values())
+          for (const watch of group) {
+            const kept = watch.records.filter((record) => record.messageId !== messageId);
+            if (kept.length === watch.records.length) continue;
+            if (kept.length) {
+              watch.records.splice(0, watch.records.length, ...kept);
+              continue;
+            }
+            stop(watch, group);
+            recheckCallerOf(watch);
+          }
+      }),
     // AIROOM-PATCH(wakeup-each): behind every registration made before it, so a pending one ends
     // too and its later `accept` finds nothing to revive; an in-flight re-arm, follow or gate
     // write checks the abort inside `serialize` and writes nothing after this.
     cancel: (input) =>
       serialize(async () => {
         if (closed) throw new Error("Finish subscriptions are closed");
-        const pair = key({
-          ...input,
-          serverId: input.serverId === deps.serverId ? undefined : input.serverId,
-        });
+        const pair = key({ ...input, serverId: normalizeServerId(input.serverId) });
         const group = watches.get(pair);
         for (const watch of group ?? []) stop(watch, group!);
         for (const record of await deps.store.list())
@@ -790,6 +899,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       }),
     async close() {
       closed = true;
+      unsubscribeEnqueued?.();
+      unsubscribeEnqueued = undefined;
       await mutations;
       // AIROOM-PATCH(wakeup-each): a gate-open write still owed gets one last attempt first.
       for (const group of watches.values()) for (const watch of group) await watch.flushGate?.();

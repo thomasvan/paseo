@@ -20,7 +20,9 @@ vi.mock("../../utils/client.js", () => ({
 }));
 
 async function send(args: string[]): Promise<SendMessageOptions | undefined> {
-  await createCli().parseAsync(["send", "target-agent", "correction", "--no-wait", ...args], {
+  await (
+    await createCli()
+  ).parseAsync(["send", "target-agent", "correction", "--no-wait", ...args], {
     from: "user",
   });
   expect(sendAgentMessage).toHaveBeenCalledTimes(1);

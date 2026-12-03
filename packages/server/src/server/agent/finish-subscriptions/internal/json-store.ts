@@ -12,6 +12,7 @@ const recordsSchema = z.array(
     serverId: z.string().min(1).optional(),
     requireParentOwnership: z.boolean().optional(),
     followingSince: z.iso.datetime().optional(),
+    messageId: z.string().min(1).optional(),
     // AIROOM-PATCH(wakeup-each): the plain object drops an unknown field on load.
     awaitingTurn: z.literal(true).optional(),
   }),

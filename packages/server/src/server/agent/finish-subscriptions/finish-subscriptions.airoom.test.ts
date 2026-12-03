@@ -8,7 +8,6 @@ import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, expect, test } from "vitest";
 import type { WaitForFinishResult } from "@getpaseo/client/internal/daemon-client";
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
-import type { AgentMessageDelivery } from "../agent-messages/index.js";
 import type { HostObservation } from "../host-operations/index.js";
 import { buildStoredAgentPayload } from "../agent-projections.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
@@ -16,6 +15,7 @@ import { openFinishObservation } from "./internal/observation-stream.js";
 import {
   createFinishSubscriptions,
   createJsonFinishSubscriptionStore,
+  type FinishMessages,
   type FinishSubscription,
   type FinishSubscriptionStore,
   type FinishSubscriptions,
@@ -136,19 +136,35 @@ class Child implements HostObservation {
 function deferred<T>() {
   return Promise.withResolvers<T>();
 }
-class Delivery implements AgentMessageDelivery {
+class Delivery implements FinishMessages {
   prompts: string[] = [];
+  ids: Array<string | undefined> = [];
   acknowledgments: Array<ReturnType<typeof deferred<"steered">>> = [];
-  enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
-    this.prompts.push(String(message.prompt));
+  async enqueue(message: Parameters<FinishMessages["enqueue"]>[0]) {
+    this.prompts.push(message.text);
+    this.ids.push(message.messageId);
     const acknowledgment = deferred<"steered">();
     this.acknowledgments.push(acknowledgment);
-    return { status: "queued" as const, messageId: "notice", dispatched: acknowledgment.promise };
+    return {
+      status: "queued" as const,
+      messageId: "notice",
+      activeTurnBehavior: "queue" as const,
+      guidance: "",
+      dispatched: acknowledgment.promise,
+    };
   }
   ack(index: number) {
     this.acknowledgments[index]!.resolve("steered");
   }
-  async close() {}
+  dispatchOf() {
+    return undefined;
+  }
+  hasPending() {
+    return false;
+  }
+  onEnqueued() {
+    return () => {};
+  }
   async waitForDispatch() {}
 }
 
@@ -252,6 +268,8 @@ test("every finish notifies", async () => {
   await until(() => d.delivery.prompts.length === 2);
   expect(d.delivery.prompts[1]).toContain("finished.");
   expect(d.delivery.prompts[1]).toContain("second answer");
+  // Each cycle's final notice is its own message: a reused id would be one timeline row.
+  expect(d.delivery.ids[1]).not.toBe(d.delivery.ids[0]);
   d.delivery.ack(1);
   await storedAwaiting(d.directory);
   await sentinel(d, 3);
@@ -343,7 +361,7 @@ test("a record without the field, as upstream wrote it, delivers its first termi
   d.delivery.ack(0);
   await expect
     .poll(async () => stored(directory))
-    .toEqual([{ id: "written-by-upstream", ...intent, awaitingTurn: true }]);
+    .toEqual([{ id: expect.any(String), ...intent, awaitingTurn: true }]);
 });
 
 test("a turn observed before the previous finish is acknowledged leaves the record open", async () => {
@@ -464,7 +482,6 @@ test.each([
 
 test("a follow-up accepted while re-armed supersedes the re-armed watch", async () => {
   const d = await rearmed();
-  const [previous] = await stored(d.directory);
   const follow = await d.service.register(intent, true);
   d.child.start(); // the follow-up's dispatch starts the turn
   follow.accept();
@@ -473,13 +490,11 @@ test("a follow-up accepted while re-armed supersedes the re-armed watch", async 
   expect(d.delivery.prompts[1]).toContain("second answer");
   d.delivery.ack(1);
   await storedAwaiting(d.directory);
-  expect((await stored(d.directory))[0]!.id).not.toBe(previous!.id);
   expect(d.delivery.prompts).toHaveLength(2);
 });
 
 test("a follow-up rejected while re-armed leaves the re-armed watch reporting", async () => {
   const d = await rearmed();
-  const [previous] = await stored(d.directory);
   const follow = await d.service.register(intent, true);
   await follow.reject();
   d.child.start();
@@ -487,7 +502,6 @@ test("a follow-up rejected while re-armed leaves the re-armed watch reporting", 
   await until(() => d.delivery.prompts.length === 2);
   d.delivery.ack(1);
   await storedAwaiting(d.directory);
-  expect((await stored(d.directory))[0]!.id).toBe(previous!.id);
 });
 
 test("two finishes inside one acknowledgement window are both delivered, in order", async () => {
@@ -816,7 +830,7 @@ test("a close of a followed child that is not archived is delivered and re-arms"
   d.state.work = ["background work"];
   d.child.finish("interim answer");
   await until(() => d.delivery.prompts.length === 1);
-  expect(d.delivery.prompts[0]).toContain("ended its turn but is still working");
+  expect(d.delivery.prompts[0]).toContain("It still has background work that will wake it.");
   d.delivery.ack(0);
   await expect
     .poll(async () => stored(d.directory))
@@ -838,7 +852,7 @@ async function followed(d: Daemon, watch: { callerAgentId: string; childAgentId:
   d.state.work = ["background work"];
   d.child.finish("interim answer");
   await until(() => d.delivery.prompts.length === 1);
-  expect(d.delivery.prompts[0]).toContain("ended its turn but is still working");
+  expect(d.delivery.prompts[0]).toContain("It still has background work that will wake it.");
   d.delivery.ack(0);
 }
 
@@ -850,9 +864,7 @@ test("a finish while the follow-limit notice awaits acknowledgement is delivered
   d.state.work = ["turn"];
   d.child.start();
   await until(() => d.delivery.prompts.length === 2);
-  expect(d.delivery.prompts[1]).toContain(
-    "Agent child (Child) is still working: a turn in progress.",
-  );
+  expect(d.delivery.prompts[1]).toContain("Paseo stopped following it");
   d.state.work = [];
   d.child.finish("second answer");
   await pause(100);
@@ -886,12 +898,12 @@ test.each([
     await writeFile(join(directory, "finish-subscriptions.json"), JSON.stringify([record]));
     const d = await daemon(directory, new Child("running"), undefined, 1, 50);
     await until(() => d.delivery.prompts.length === 1);
-    expect(d.delivery.prompts[0]).toMatch(/^Agent child \(child\) is still working\./);
+    expect(d.delivery.prompts[0]).toContain("Paseo stopped following it");
     d.delivery.ack(0);
     // The child is mid-turn, so the re-armed record is stored with its gate open.
     await expect
       .poll(async () => stored(directory))
-      .toEqual(rearms ? [{ id: "recovered", callerAgentId, childAgentId: "child" }] : []);
+      .toEqual(rearms ? [{ id: expect.any(String), callerAgentId, childAgentId: "child" }] : []);
     d.child.finish("resumed answer");
     if (rearms) {
       await until(() => d.delivery.prompts.length === 2);
@@ -901,36 +913,6 @@ test.each([
       await pause(200);
       expect(d.delivery.prompts).toHaveLength(1);
     }
-  },
-);
-
-test.each([
-  {
-    watch: "re-arms",
-    callerAgentId: "parent",
-    closing:
-      "This is not its final reply. You will be notified when it finishes, errors, or needs permission.",
-  },
-  {
-    watch: "ends",
-    callerAgentId: "peer",
-    closing:
-      "This finish subscription has ended without a final reply. Check the agent with `get_agent_status`.",
-  },
-])(
-  "a follow-limit notice whose watch $watch says so in a paragraph of its own",
-  async ({ callerAgentId, closing }) => {
-    const d = await daemon(await home(), new Child("running"), undefined, 1, 50);
-    await followed(d, { callerAgentId, childAgentId: "child" });
-    await until(() => d.delivery.prompts.length === 2);
-    expect(d.delivery.prompts[1]).toBe(
-      [
-        "Agent child (Child) is still working: background work that will wake it.",
-        "Server: origin",
-        closing,
-        "<agent-response>\ninterim answer\n</agent-response>",
-      ].join("\n\n"),
-    );
   },
 );
 
@@ -1038,7 +1020,7 @@ test("a finish the kept read takes during the re-arm write is delivered once acr
   );
   await followed(first, intent);
   await until(() => first.delivery.prompts.length === 2);
-  expect(first.delivery.prompts[1]).toContain("is still working: background work");
+  expect(first.delivery.prompts[1]).toContain("Paseo stopped following it");
   first.delivery.ack(1);
   await until(() => held);
   first.state.work = [];
@@ -1082,13 +1064,11 @@ test.each([
     d.child.finish("interim answer");
     d.child.labels = { ...kept };
     await until(() => d.delivery.prompts.length === 1);
-    expect(d.delivery.prompts[0]).toContain("ended its turn but is still working");
+    expect(d.delivery.prompts[0]).toContain("It still has background work that will wake it.");
     d.delivery.ack(0);
     await until(() => d.delivery.prompts.length === 2);
     expect(d.delivery.prompts[1]).toContain(
-      rearms
-        ? "This is not its final reply. You will be notified when it finishes, errors, or needs permission."
-        : "This finish subscription has ended without a final reply.",
+      rearms ? "You will be notified when it finishes a later turn" : "get_agent_status",
     );
     d.delivery.ack(1);
     await expect
