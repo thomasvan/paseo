@@ -47,7 +47,9 @@ file once.
   expectations of the test "remote finish observation survives a permission checkpoint until
   resumed completion" in `hosts.e2e.test.ts` (a comment, a message and the expectation) and of the
   test "durable finish subscriptions recover a running child after restart (abrupt=%s)" in
-  `daemon-restart-resume.e2e.test.ts` (two).
+  `daemon-restart-resume.e2e.test.ts` (two); in `providers/opencode/bridge.test.ts`, the send
+  schema's `notifyOnFinish` expectations of the test "advertises agent-scoped schemas that execute
+  through both bridge plugins".
 - `detached-arg`: in `mcp-parity.e2e.test.ts`, `createCanonicalChildAgent` and the `test.each`
   titled "create_agent with $args keeps the parent agent label: $parentLabel" in
   `describe("Suite A: Core Fixes")`.
@@ -136,7 +138,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Seven patches, 201 marker sites.
+Seven patches, 208 marker sites.
 
 ## Where the tests live
 
@@ -216,6 +218,17 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     errors, or needs permission." in place of upstream's "Check the agent with
     `get_agent_status`.", and one whose watch ends keeps upstream's text (`continues` in
     `internal/notification.ts`).
+  - **The report tracker** (#11583's, `internal/report-tracker.ts`) keeps a child's report turn
+    silent. Upstream reads every `running` tool event after the report as new work, so a shell
+    call that carries the report clears it: pi re-emits `running` for the same call with each chunk
+    of output, and Codex announces a command only after it starts, so the call's own `running`
+    arrives after the report it made (both observed on a scratch seat instance during the v0.19
+    sync). Stock reaches no one through that leak, since its watch ended at the child's first
+    finish; the re-armed watch delivers it and the owner takes a turn on it. The patch reads an
+    update of a call already running as no new work, and when nothing ran as the report landed,
+    adopts the next call to start as the one that made it; a send tool's frame ends that wait. A
+    report made through no tool event at all, followed by a real new call, would read that call
+    as the report's.
   - **The limit** reads the child, not the follow's snapshot: upstream's follow holds the last
     terminal it decided, which a watch recovered while following never saw, so at the limit
     ownership and archive state come from the child as it stands (`state()`, below). And the
@@ -418,7 +431,7 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   acknowledgement or a re-arm write is in flight, a remote child's creator mark, a watch recovered
   while following, and each cycle's final notice under its own message id).
   `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
-  fake. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool,
+  fake; `internal/report-tracker.airoom.test.ts` drives the tracker with pi's and Codex's shapes. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool,
   a registration pending dispatch that outlives the cancel and ends after one notice, and a send to
   the caller's owner that arms no watch unless it asks for one;
   `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
@@ -933,7 +946,7 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-119 wakeup-each
+126 wakeup-each
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -942,7 +955,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-201 sites under 7 names.
+208 sites under 7 names.
 
 Then merge and verify:
 
@@ -992,6 +1005,7 @@ cd packages/server
 vt src/server/agent/create-agent/create.airoom.test.ts
 vt src/server/agent/finish-subscriptions/finish-subscriptions.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/observation-stream.airoom.test.ts
+vt src/server/agent/finish-subscriptions/internal/report-tracker.airoom.test.ts
 vt src/server/native-tools-gate.airoom.test.ts
 vt src/server/agent/host-operations/index.airoom.test.ts
 vt src/server/agent/providers/claude/agent.interrupted-turn-tasks.airoom.test.ts

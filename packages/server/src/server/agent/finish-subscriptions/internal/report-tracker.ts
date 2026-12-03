@@ -51,6 +51,10 @@ export function createReportTracker(options: { remote: boolean }): ReportTracker
   // earlier tool_call frames drain on the observation WebSocket. Once the matching send tool
   // arrives on the stream, anything before it is discarded and later tools still clear the mark.
   let awaitingSendTool = false;
+  // AIROOM-PATCH(wakeup-each): a report made while no tool ran came from a call the stream has
+  // not announced yet (Codex announces a command after it starts), so the next call to start is
+  // that one, not new work. A send tool's own frame ends the wait.
+  let adoptNextCall = false;
   const activeToolCalls = new Set<string>();
   const activeSendCalls = new Set<string>();
 
@@ -59,6 +63,7 @@ export function createReportTracker(options: { remote: boolean }): ReportTracker
       reported = true;
       workedAfterReport = false;
       awaitingSendTool = options.remote && activeSendCalls.size === 0;
+      adoptNextCall = activeToolCalls.size === 0 && activeSendCalls.size === 0; // AIROOM-PATCH(wakeup-each)
     },
     onActivity(event) {
       if (event.type === "turn_completed") {
@@ -71,6 +76,7 @@ export function createReportTracker(options: { remote: boolean }): ReportTracker
         reported = false;
         workedAfterReport = false;
         awaitingSendTool = false;
+        adoptNextCall = false; // AIROOM-PATCH(wakeup-each)
         activeToolCalls.clear();
         activeSendCalls.clear();
         return;
@@ -78,6 +84,7 @@ export function createReportTracker(options: { remote: boolean }): ReportTracker
       if (isSendAgentPromptTool(event.name)) {
         if (event.status === "running") activeSendCalls.add(event.callId);
         else activeSendCalls.delete(event.callId);
+        adoptNextCall = false; // AIROOM-PATCH(wakeup-each)
         if (awaitingSendTool) {
           awaitingSendTool = false;
           workedAfterReport = false;
@@ -85,7 +92,15 @@ export function createReportTracker(options: { remote: boolean }): ReportTracker
         return;
       }
       if (event.status === "running") {
+        // AIROOM-PATCH(wakeup-each): an update of a call already running is no new work (pi
+        // re-emits `running` with each chunk of output), and the call a report waited for is not.
+        if (activeToolCalls.has(event.callId)) return;
         activeToolCalls.add(event.callId);
+        if (adoptNextCall) {
+          // AIROOM-PATCH(wakeup-each): the call the report waited for, adopted once.
+          adoptNextCall = false;
+          return;
+        }
         if (reported) workedAfterReport = true;
       } else {
         const wasActive = activeToolCalls.delete(event.callId);
