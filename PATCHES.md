@@ -136,7 +136,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Seven patches, 200 marker sites.
+Seven patches, 201 marker sites.
 
 ## Where the tests live
 
@@ -451,7 +451,9 @@ another turn` (a later autonomous turn of the parent's own child is reported onc
 child the caller does not own reports nothing for a turn after it settled`; `does not wake the
 parent again with a redundant finished notice after the child reports via send_agent_prompt`
     (re-armed silently); and `defaults agent-scoped prompts to background finish notifications`,
-    whose parse carries no `notifyOnFinish` (the handler defaults it). The held-queue rows
+    whose parse carries no `notifyOnFinish` (the handler defaults it). `opencode/bridge.test.ts`'
+    `advertises agent-scoped schemas that execute through both bridge plugins` reads no default on
+    the send schema's `notifyOnFinish`. The held-queue rows
     (`keeps completion tied to queued dispatch acknowledgement`, `preserves %s dispatch
     notification semantics`) are upstream's bytes: the held message's pending watch outlives the
     notify-off "Recovery" send.
@@ -927,7 +929,7 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-118 wakeup-each
+119 wakeup-each
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -936,7 +938,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-200 sites under 7 names.
+201 sites under 7 names.
 
 Then merge and verify:
 
@@ -996,6 +998,7 @@ vt src/server/agent/finish-subscriptions/internal/json-store.test.ts
 vt src/server/agent/agent-messages/delivery.test.ts
 vt src/server/agent/create-agent/create.test.ts
 vt src/server/agent/mcp-server.test.ts
+vt src/server/agent/providers/opencode/bridge.test.ts
 vt src/server/agent/agent-manager.test.ts
 vt src/server/agent/provider-registry-wrap.test.ts
 vt src/server/agent/providers/codex-app-server-agent.test.ts
