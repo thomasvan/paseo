@@ -99,10 +99,10 @@ Agent-scoped `create_agent` defaults `notifyOnFinish` to true. Set it to `false`
 `activeTurnBehavior` decides what happens when the agent is mid-turn:
 
 - `interrupt` (default): the turn stops, and a new turn starts with the message.
+- `steer`: the agent reads the message at its next step and keeps working. If its provider cannot steer (or refuses steering mid-turn), the message waits until the turn ends instead.
 - `queue`: the message waits for the turn to end. Choose it for a follow-up that can wait.
-- `steer`: the agent reads the message at its next step and keeps working. If its provider cannot steer, the turn is interrupted instead.
 
-A `steer` or `interrupt` carries the messages you queued before it, in order. Read `guidance` in the response. If it says a queued message is waiting and the message can no longer wait, send a short follow-up with `steer` or `interrupt`. Do not resend the message: the follow-up carries it, and a resent message is read twice.
+A `steer` or `interrupt` carries the earlier agent-queued messages ahead of it, in order. Read `guidance` in the response. If it says a queued message is waiting and the message can no longer wait, send a short follow-up with `steer` or `interrupt`. Do not resend the message: the follow-up carries it, and a resent message is read twice.
 
 A steer the agent has not read is lost if its turn stops or is interrupted, along with the messages it carried. For a message that must arrive, use `queue` or `interrupt`.
 

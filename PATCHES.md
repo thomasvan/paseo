@@ -89,14 +89,22 @@ the markers.
 
 ## Current upstream sync
 
-`airoom/patches` carries upstream tag `v0.19.0` (commit
-`8c2c5d510379de557721022f5af3c38e27960498`), merged by its OID. The gate admits it by the
-release-tag path over `aabb11736`: `git cherry` marks two commits of the tag `+`, `b1ce00192`
-(both changelogs) and the cut `8c2c5d510`, whose only new files are the four Android changelogs
-the gate lists for v0.19.0; every other line of the cut is a `version` or `@getpaseo/*` pin
-`0.19.0-beta.1 → 0.19.0`. The next sync's `PREVIOUS_TARGET` is this commit.
+`airoom/patches` carries upstream tag `v0.19.1` (commit
+`a9a803be528e84971cfd31ea960f9bd9c1ee2c6d`, tag object `631f64a0d90d40c591537d036bc98557fccb75bf`),
+merged by its OID on top of the merge of `v0.19.0` (`8c2c5d510`). The gate admits it by the
+release-tag path over `aabb11736`: `git cherry` marks four commits of the tag `+`, the changelog
+commits `b1ce00192` and `e7f291310` (both changelogs, release notes only) and the cuts `8c2c5d510`
+and `a9a803be5`, whose only new files are the eight Android changelogs the gate lists for v0.19.0
+and v0.19.1; every other line of the two cuts is a `version` or `@getpaseo/*` pin. The next
+sync's `PREVIOUS_TARGET` is `a9a803be5`.
 
-This sync retired `pi-capture-rejection-observed` (upstream #11329 observes the pending result in
+Two upstream rows fail at v0.19.1 on stock as on this branch: four rows of
+`mcp-parity.e2e.test.ts` (provider features over MCP, and `list_profiles`), and
+`daemon-restart-resume.e2e.test.ts`' `Stop holds the queue and its finish notice across a restart
+until the next prompt`, which expects a person's prompt to carry a held agent message that #11915
+now leaves in the queue.
+
+The v0.19.0 sync retired `pi-capture-rejection-observed` (upstream #11329 observes the pending result in
 `waitForExtensionResult`) and `agent-message-raw-body` (upstream #11175 writes every body raw,
 followed by a trailing `<paseo-message … length=N/>` marker, so no escape is left to undo). A
 transcript an earlier fork build wrote with `body="raw"` replays through upstream's
@@ -105,8 +113,10 @@ transcript an earlier fork build wrote with `body="raw"` replays through upstrea
 
 Two behaviours are upstream's, not the fork's: an urgent slash command beside messages still in
 their quiet window, sent to a closed agent that is not archived, runs alone ahead of them; and a
-batch a Codex compaction refuses is held for the recipient's next prompt (#11424), which
-`compact-reserves-turn` keeps from happening at all.
+batch a Codex compaction refuses is held for the recipient's next prompt (#11424, and since #11915
+also a batch a transient dispatch error or run-start timeout cut off), which
+`compact-reserves-turn` keeps from happening for a compaction. Finish notices enqueue as `steer`
+since #11915, so a notice joins a running caller turn whose provider can steer.
 
 Two tags say "remove after 2027-01-17": `COMPAT(detachedCreate)` in `agent/create-agent/intent.ts`
 and `COMPAT(nestedCreateAgentPlacement)` in `agent/tools/paseo-tools.ts`, upstream's only route to
@@ -125,7 +135,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Seven patches, 197 marker sites.
+Seven patches, 196 marker sites.
 
 ## Where the tests live
 
@@ -174,8 +184,10 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     the subscription follows the child, reporting each later turn end, until a turn end or a work
     change with nothing pending sends the final `finished`, or the 24-hour limit sends a final
     `finished` that says Paseo stopped following. A turn whose last act was the child's
-    `send_agent_prompt` to its caller sends no `finished` (#11583's report tracker). The patch
-    layers on what happens once that subscription settles. Its follow writes go through the watch's own store wrapper in `run`
+    `send_agent_prompt` to its caller sends no `finished` (#11583's report tracker). Since
+    v0.19.1 a notice enqueues as `steer` (#11915), and a steer Claude holds in its live query is
+    pending turn work (#11872), so the turn end before it is interim. The patch layers on what
+    happens once that subscription settles. Its follow writes go through the watch's own store wrapper in `run`
     (`followStore`): serialized and abort-checked like every other write of the watch, so a
     cancel or a supersession is never undone by a late follow write, and the follow write also
     clears `awaitingTurn`, because a followed child has ended a turn.
@@ -591,7 +603,8 @@ terminates before identification`, where the turn ends.
 
 - **What:** an agent's send that names no `activeTurnBehavior` interrupts the recipient's running
   turn. Upstream (#10483) gives an agent sender three behaviours, `queue`, `steer` and
-  `interrupt`, and defaults an omitted one to `queue`, which waits for the turn to end. The
+  `interrupt`, and since v0.19.1 (#11915) defaults an omitted one to `steer`, which joins the
+  running turn, or waits for it to end when the provider cannot steer. The
   patch fills `interrupt` for an omitted value at the three places an agent's send is decided,
   each with nullish fallback, so an explicit value passes through:
   - MCP `send_agent_prompt` on an agent-scoped server (`tools/paseo-tools.ts`): the agent
@@ -608,22 +621,25 @@ terminates before identification`, where the turn ends.
   its turn.
 
 - **Why:** a correction that waits for the turn to end can arrive after the work it corrects,
-  and a steered one can be ignored by a turn that goes on to finish its original task.
+  and a steered one can be ignored by a turn that goes on to finish its original task. Upstream's
+  `steer` default has both: it waits on a provider that cannot steer, and a Claude steer queued in
+  the live query can run only after the turn it was meant to change (#11872).
 - **Where the default is decided:** at each sender. The daemon's own default for an omitted
-  agent behaviour (`session.ts`'s `agentSenderBehavior`, delivery's enqueue) stays `queue`.
-- **What it leaves alone:** sends the daemon makes itself (finish notices and change-request
-  updates enqueue as `queue`); top-level sends (the app, the Hub, voice), which default to
-  `interrupt` upstream already; raw RPC sends that carry `sourceAgentId`, which keep the
-  daemon's `queue`; and the compatibility mapping that reads an older client's `steer` as
+  agent behaviour (`session.ts`'s `agentSenderBehavior`) stays upstream's, `steer`.
+- **What it leaves alone:** sends the daemon makes itself (finish notices enqueue as `steer` since
+  #11915, change-request updates as `queue`); top-level sends (the app, the Hub, voice), which
+  default to `interrupt` upstream already; raw RPC sends that carry `sourceAgentId`, which keep the
+  daemon's `steer`; and the compatibility mapping that reads an older client's `steer` as
   `queue`. `session.ts`'s message-id fingerprint takes the wire value, so the fork CLI's send
   fingerprints as `interrupt`.
 - **What a sender sees:** an unflagged send to a running agent replaces its turn at once, after
   any messages the sender queued before it, in the same prompt. `queue` waits for the turn to
-  end; `steer` joins a turn whose provider can take it and otherwise interrupts, and a steer
+  end; `steer` joins a turn whose provider can take it and otherwise waits for it to end, and a steer
   the provider has not read is lost if the turn ends first. The receipt reports admission; the
   recipient's later output is what shows it acted.
-- **Known limits:** an upstream `paseo` CLI on a seat's `PATH` queues: a v0.17.2 or later CLI
-  sends no field, and an older one sends `steer`, which the daemon reads as `queue`. An
+- **Known limits:** an upstream `paseo` CLI on a seat's `PATH` does not interrupt: a v0.17.2 or
+  later CLI sends no field, which the daemon reads as `steer`, and an older one sends `steer`,
+  which the daemon reads as `queue`. An
   unflagged send to a compacting Claude seat interrupts, and Claude's interrupt cancels the
   compaction; upstream's `steer` would have waited for it.
 - **Rollout requirement:** a connected destination daemon must be at v0.17.4 or later, the
@@ -632,9 +648,9 @@ terminates before identification`, where the turn ends.
   v0.17.3, issue [#10598](https://github.com/getpaseo/paseo/issues/10598)) acknowledges an
   urgent send to an archived agent and never starts its turn.
 - **Tests:** the agent-scoped rows of upstream's `send_agent_prompt` behaviour matrix in
-  `mcp-server.test.ts` (the two omitted rows expect an applied interrupt and a new turn, with
-  an explicit `queue` row for waiting); the same file's idle-guidance row and queued-dispatch
-  acknowledgement fixture, which ask for `queue`; the remote table in
+  `mcp-server.test.ts` (the two omitted rows expect an applied interrupt and a new turn); the
+  same file's idle-guidance row, which asks for upstream's `steer` by name (its queued-dispatch
+  acknowledgement fixture asks for `queue` itself since #11915); the remote table in
   `host-operations/index.airoom.test.ts` (omitted, each explicit value, the source identities,
   and a person's omitted send unset); and the CLI's `send.airoom.test.ts` through
   `createCli().parseAsync` (omitted agent send, each explicit value, a person's omitted send
@@ -643,7 +659,7 @@ terminates before identification`, where the turn ends.
   the remote route's three rows are `hosts.e2e.test.ts`' `remote %s agent send to an archived
 agent starts its turn`, both kept from the retired `archived-out-of-band-declines`.
   `daemon-e2e/agent-message-behaviors.test.ts` stays upstream's and checks the scope: a raw
-  RPC omission still queues. The two queue rows of `daemon-restart-resume.e2e.test.ts` (`a queued
+  RPC omission takes the daemon's `steer`. The two queue rows of `daemon-restart-resume.e2e.test.ts` (`a queued
   agent message survives a restart and runs before its finish notice` and `Stop holds the queue
   and its finish notice across a restart until the next prompt`) ask for `queue` explicitly. `skills/paseo/SKILL.md`, `public-docs/cli.md`,
   `public-docs/orchestration-workflows.md`, `public-docs/mcp.md`, their `zh-CN` copies,
@@ -666,7 +682,9 @@ agent starts its turn`, both kept from the retired `archived-out-of-band-decline
   for, and the CLI's `command_lifecycle {command_uuid, state: started}` frame, which names the
   prompt a turn takes, tells that turn from the next prompt's. A turn that took another
   prompt, an interrupted prompt that ends, or a turn that closes first ends the wait. A turn
-  whose prompt is not named yet is taken only while no newer prompt is waiting.
+  whose prompt is not named yet is taken only while no newer prompt is waiting. The prompts are
+  read from the keys of upstream's `unstartedMessages` (#11872 made it a map of prompts and
+  steers; it was the set `unstartedMessageUuids`), so a queued steer counts as one, as before.
 - **Bounds:** the stops are sent after `query.interrupt()` settles or times out, and nothing
   awaits them; each times out after 3 s. Each outcome is logged
   (`provider.claude.interrupt.task_stopped`, `provider.claude.interrupt.task_stop_failed`).
@@ -803,6 +821,11 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/190002.txt) ;;
         fastlane/metadata/android/en-US/changelogs/190003.txt) ;;
         fastlane/metadata/android/en-US/changelogs/190004.txt) ;;
+        # Added for v0.19.1: the four Android changelogs of the 0.19.1 cut.
+        fastlane/metadata/android/en-US/changelogs/190011.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190012.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190013.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/190014.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;
@@ -823,10 +846,10 @@ upstream_gate "$(git rev-parse upstream/main)" "$UPSTREAM_OID" "${UPSTREAM_TAG:-
 BASE=$(git merge-base HEAD "$UPSTREAM_OID")
 
 # PREVIOUS_TARGET is the pinned target of the previous sync, named under "Current upstream
-# sync" (v0.19.0 for the next one). Set A diffs from it, not from BASE: a tag cut from another
+# sync" (v0.19.1 for the next one). Set A diffs from it, not from BASE: a tag cut from another
 # release branch than the last target makes BASE older than that target, and the diff then
 # carries the previous release branch's own commits, files no patch owns.
-PREVIOUS_TARGET=8c2c5d510379de557721022f5af3c38e27960498
+PREVIOUS_TARGET=a9a803be528e84971cfd31ea960f9bd9c1ee2c6d
 
 # Set A: the files the fork changed, which is exactly what the patches own.
 git diff --name-only "$PREVIOUS_TARGET" HEAD -- packages/ | sort > /tmp/set-a.txt
@@ -886,12 +909,12 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
- 11 agent-send-interrupt
+ 10 agent-send-interrupt
   9 native-tools-injection-independent
   2 detached-arg
 ```
 
-197 sites under 7 names.
+196 sites under 7 names.
 
 Then merge and verify:
 
