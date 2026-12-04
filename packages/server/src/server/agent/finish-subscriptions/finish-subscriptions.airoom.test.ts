@@ -156,8 +156,8 @@ class Delivery implements FinishMessages {
   ack(index: number) {
     this.acknowledgments[index]!.resolve("steered");
   }
-  dispatchOf() {
-    return undefined;
+  dispatchOf(_recipientId: string, messageId: string) {
+    return queuedDispatches.get(messageId);
   }
   hasPending() {
     return false;
@@ -168,9 +168,12 @@ class Delivery implements FinishMessages {
   async waitForDispatch() {}
 }
 
+/** A message still queued at a daemon's start, as the delivery's durable queue reports it. */
+const queuedDispatches = new Map<string, Promise<unknown>>();
 const homes: string[] = [];
 const services: FinishSubscriptions[] = [];
 afterEach(async () => {
+  queuedDispatches.clear();
   for (const service of services.splice(0)) await service.close();
   await Promise.all(
     homes.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
@@ -775,6 +778,31 @@ test("a cancel while a re-arm write is in flight leaves no record", async () => 
   await cancel;
   await written.promise;
   expect(await stored(d.directory)).toEqual([]);
+});
+
+// A notify-off send's cancel keeps a registration still pending dispatch, one-shot. The record
+// carries that, so a restart before the dispatch restores it one-shot too.
+test("a pending registration a cancel kept reports its turn once across a restart, and re-arms nothing", async () => {
+  const first = await daemon(await home(), new Child("idle"));
+  await first.service.register({ ...intent, messageId: "queued" }, true);
+  await first.service.cancel(intent);
+  await first.service.close();
+  const dispatch = deferred<void>();
+  queuedDispatches.set("queued", dispatch.promise);
+  const second = await daemon(first.directory, new Child("idle", false));
+  second.child.start();
+  dispatch.resolve();
+  await until(() => second.child.handlers.size === 1 && second.child.waiting.length === 1);
+  second.child.finish("queued answer");
+  await until(() => second.delivery.prompts.length === 1);
+  expect(second.delivery.prompts[0]).toContain("queued answer");
+  second.delivery.ack(0);
+  await expect.poll(async () => stored(first.directory)).toEqual([]);
+  await until(() => second.child.handlers.size === 0);
+  second.child.start();
+  second.child.finish("after the one report");
+  await pause(50);
+  expect(second.delivery.prompts).toHaveLength(1);
 });
 
 /** A child on another host whose labels are `labels` and nothing else. */

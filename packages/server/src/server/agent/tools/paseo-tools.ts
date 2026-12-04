@@ -22,7 +22,7 @@ import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentManager, ManagedAgent } from "../agent-manager.js";
-import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels"; // AIROOM-PATCH(wakeup-each)
 import { getCreatorAddressFromLabels } from "../creator-mark.js"; // AIROOM-PATCH(wakeup-each)
 import {
   ActiveTurnBehaviorSchema,

@@ -138,7 +138,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 
-Seven patches, 208 marker sites.
+Seven patches, 209 marker sites.
 
 ## Where the tests live
 
@@ -226,9 +226,11 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     sync). Stock reaches no one through that leak, since its watch ended at the child's first
     finish; the re-armed watch delivers it and the owner takes a turn on it. The patch reads an
     update of a call already running as no new work, and when nothing ran as the report landed,
-    adopts the next call to start as the one that made it; a send tool's frame ends that wait. A
-    report made through no tool event at all, followed by a real new call, would read that call
-    as the report's.
+    adopts the next call to start as the one that made it; a send tool's frame ends that wait.
+    Adoption takes exactly one call, by design: the stream cannot tell the report's own call from
+    a new one, so the trade-off is that a report that arrives with no send frame and no call of
+    its own, followed by exactly one genuinely new call, loses that turn's `finished`; a second
+    new call still counts as work.
   - **The limit** reads the child, not the follow's snapshot: upstream's follow holds the last
     terminal it decided, which a watch recovered while following never saw, so at the limit
     ownership and archive state come from the child as it stands (`state()`, below). And the
@@ -285,8 +287,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     (delivery closing at shutdown, say) has already removed the earlier watch, where a create or
     notify-on send whose dispatch fails keeps its predecessors through `reject()`; cancelling at
     dispatch instead would let the old watch deliver the turn the notify-off send itself starts.
-  - **A registration still pending dispatch survives the cancel** (`watch.oneShot`) and keeps
-    its stored record. Its message may wait in the queue, or be held for the recipient's next
+  - **A registration still pending dispatch survives the cancel** and keeps its stored record,
+    rewritten with `reportsOnce: true`, so a restart before it settles restores it one-shot too
+    (a record without the field restores as before). Its message may wait in the queue, or be held for the recipient's next
     prompt (a Stop, a refused start, and since #11915 a transient dispatch error or a run-start
     timeout), and the notify-off send's own turn can carry it. It reports the turn its message
     rides once and ends without re-arming, so the caller hears the reply it asked for, and one
@@ -355,9 +358,7 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   prompt never moves `lastUserMessageAt`), so the watch writes that mark itself. An
   unconditional re-arm sends a false notice on every reattach to an idle child and pins the
   caller for good.
-- **Accepted gaps:** a registration's one-shot mark lives in memory, so a restart before that
-  watch settles recovers it as an ordinary watch, which re-arms when the caller owns the child; a
-  crash between a turn's start and the gate-open write leaves the watch
+- **Accepted gaps:** a crash between a turn's start and the gate-open write leaves the watch
   silent and armed; a turn started by the stop-time message flush, which runs after the watches
   close, is cut off silently; a remote child that runs and finishes while this daemon is down
   is missed; a crash inside the acknowledgement window repeats one notice; an archived caller's
@@ -401,8 +402,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   - `delegations` skips `watch.awaiting`;
   - `create.ts` and the routed create write the creator mark, and `agent-manager.ts`'s three label
     patches pass through `withoutCreatorMark`;
-  - `cancel` runs inside `serialize`, stops only accepted watches and marks a pending one
-    `oneShot`, which `rearms` reads; `send_agent_prompt` calls it, local and routed, when
+  - `cancel` runs inside `serialize`, stops only accepted watches and stores a pending one's
+    records `reportsOnce`, which `rearms` reads and a re-arm strips; `send_agent_prompt` calls it, local and routed, when
     `notifiesOnFinish` reads false, which an omitted flag does toward the caller's owner;
   - `bootstrap.ts` passes `childArchived` and still closes the finish subscriptions before
     message delivery.
@@ -432,8 +433,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   while following, and each cycle's final notice under its own message id).
   `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
   fake; `internal/report-tracker.airoom.test.ts` drives the tracker with pi's and Codex's shapes. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool,
-  a registration pending dispatch that outlives the cancel and ends after one notice, and a send to
-  the caller's owner that arms no watch unless it asks for one;
+  a registration pending dispatch that outlives the cancel and ends after one notice (across a
+  restart in `finish-subscriptions.airoom.test.ts`), and a send to
+  the caller's owner, local and routed, that arms no watch unless it asks for one;
   `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
   `update_agent` on one daemon (the mark kept through a label edit, a reparent, a detach, another
   agent's send and an import's unarchive, and the mark a routed create writes)), and a detached
@@ -946,7 +948,7 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-126 wakeup-each
+127 wakeup-each
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -955,7 +957,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-208 sites under 7 names.
+209 sites under 7 names.
 
 Then merge and verify:
 

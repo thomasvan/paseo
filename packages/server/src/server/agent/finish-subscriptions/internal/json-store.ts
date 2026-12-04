@@ -15,6 +15,7 @@ const recordsSchema = z.array(
     messageId: z.string().min(1).optional(),
     // AIROOM-PATCH(wakeup-each): the plain object drops an unknown field on load.
     awaitingTurn: z.literal(true).optional(),
+    reportsOnce: z.literal(true).optional(),
   }),
 );
 

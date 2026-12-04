@@ -8931,11 +8931,18 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
     }
   });
 
-  it("to another host, removes the caller's watch for that child on that host", async () => {
+  it("to another host, removes the caller's watch for that child on that host, and arms none toward the caller's owner there", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
+    const labels: Record<string, string> = {};
     spies.agentManager.getAgent.mockImplementation((agentId: string) =>
       agentId === "parent-agent"
-        ? ({ id: "parent-agent", config: {}, cwd: existingCwd, provider: "codex" } as ManagedAgent)
+        ? ({
+            id: "parent-agent",
+            config: {},
+            cwd: existingCwd,
+            provider: "codex",
+            labels,
+          } as ManagedAgent)
         : null,
     );
     const client = {
@@ -8968,6 +8975,13 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
       expect.objectContaining({ childAgentId: "remote-child", serverId: "remote" }),
     ]);
     await send({ notifyOnFinish: false });
+    expect(serverSubscriptionRecords.get(server)!.size).toBe(0);
+    // The caller's parent label names the recipient on its host: an omitted flag arms nothing.
+    Object.assign(labels, {
+      "paseo.parent-agent-id": "remote-child",
+      "paseo.parent-server-id": "remote",
+    });
+    await send({});
     expect(serverSubscriptionRecords.get(server)!.size).toBe(0);
   });
 });

@@ -41,6 +41,12 @@ export interface FinishSubscription {
    * turn. Absent means the gate is open, as for a fresh registration or a record upstream wrote.
    */
   awaitingTurn?: true;
+  /**
+   * AIROOM-PATCH(wakeup-each): a notify-off send cancelled the pair while this registration was
+   * still pending dispatch. It reports its own turn once and ends without re-arming, across a
+   * restart too. Absent on every other record.
+   */
+  reportsOnce?: true;
 }
 /**
  * Work that will start the child's next turn without a new prompt from the caller.
@@ -115,8 +121,9 @@ export interface FinishSubscriptions {
   /**
    * AIROOM-PATCH(wakeup-each): ends every accepted watch of this caller on this child, following
    * or waiting, and removes its stored records. A registration still pending dispatch survives,
-   * reports its own turn once and ends. Serialized with registration, so it reaches the
-   * registrations made before it and none made after. A notice already enqueued stays enqueued.
+   * stored `reportsOnce`, so it reports its own turn once and ends, across a restart too.
+   * Serialized with registration, so it reaches the registrations made before it and none made
+   * after. A notice already enqueued stays enqueued.
    */
   cancel(input: FinishSubscriptionPair): Promise<void>;
   close(): Promise<void>;
@@ -138,11 +145,6 @@ interface Watch {
   awaiting: boolean;
   /** AIROOM-PATCH(wakeup-each): one last attempt at a gate-open write still owed, before close. */
   flushGate?(): Promise<void>;
-  /**
-   * AIROOM-PATCH(wakeup-each): a notify-off send cancelled the pair while this registration was
-   * still pending dispatch. It reports its own turn once and ends without re-arming.
-   */
-  oneShot?: boolean;
   reportTracker: ReportTracker;
   task?: Promise<void>;
   /** Decides a followed child's state again; see `createFollowing`. */
@@ -589,10 +591,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
      * next turn instead of ending. Serialized behind registration and supersession, and
      * abort-checked, so a superseded or cancelled watch's late write cannot bring back a record
      * that `accept` or `cancel` removed. The re-armed record carries no `followingSince`, so the
-     * follow limit never runs on a watch that is only idle, and no `messageId`, because the
-     * message it named has been delivered. It takes a fresh id, one per outcome so a retry after
-     * a failed removal rewrites the same record: upstream names a final notice after its record,
-     * and the next cycle's notice is another message.
+     * follow limit never runs on a watch that is only idle, no `messageId`, because the message
+     * it named has been delivered, and no `reportsOnce`, which only that message's turn had. It
+     * takes a fresh id, one per outcome so a retry after a failed removal rewrites the same
+     * record: upstream names a final notice after its record, and the next cycle's notice is
+     * another message.
      */
     async function rearm(id: string): Promise<void> {
       await serialize(async () => {
@@ -606,6 +609,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           requireParentOwnership: _captured,
           followingSince: _followed,
           messageId: _delivered,
+          reportsOnce: _once,
           ...kept
         } = watch.records[0]!;
         const next = gated(
@@ -650,7 +654,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
      * can say which, and again before the re-arm's write.
      */
     async function rearms(decision: Decision, outcome: FollowOutcome): Promise<boolean> {
-      if (!decision.done || watch.oneShot) return false;
+      if (!decision.done) return false;
+      if (watch.records.every((kept) => kept.reportsOnce === true)) return false;
       const { notice } = decision;
       if (notice && notice.reason !== "finished" && notice.reason !== "was closed") return false;
       let known = outcome === FOLLOW_LIMIT ? null : outcome;
@@ -906,8 +911,12 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
             continue;
           }
           // Its message may ride the turn this send starts, or a held queue's next one.
-          watch.oneShot = true;
-          for (const record of watch.records) pending.add(record.id);
+          const once = watch.records.map((record) => ({ ...record, reportsOnce: true as const }));
+          for (const record of once) {
+            await deps.store.put(record);
+            pending.add(record.id);
+          }
+          watch.records.splice(0, watch.records.length, ...once);
         }
         for (const record of await deps.store.list())
           if (key(record) === pair && !pending.has(record.id)) await deps.store.remove(record.id);
