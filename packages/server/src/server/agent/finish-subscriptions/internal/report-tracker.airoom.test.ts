@@ -29,3 +29,17 @@ test("Codex: the call announced after the report it made is no new work, and a l
   tracker.onActivity(call("exec-next", "running"));
   expect(tracker.isReported()).toBe(false);
 });
+
+test("remote: a report whose send frame arrives after it leaves no call to adopt, so a new call is work", () => {
+  const tracker = createReportTracker({ remote: true });
+  tracker.markReported();
+  tracker.onActivity({
+    type: "tool_call",
+    callId: "send",
+    name: "mcp__paseo__send_agent_prompt",
+    status: "running",
+  });
+  expect(tracker.isReported()).toBe(true);
+  tracker.onActivity(call("exec-next", "running"));
+  expect(tracker.isReported()).toBe(false);
+});

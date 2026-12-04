@@ -1442,7 +1442,7 @@ function createToolCatalog(
       .boolean()
       .optional()
       .describe(
-        "Get notified when the prompted agent finishes, errors, or needs permission. Default true, except to the agent that owns you (your parent, or the agent that created you), where it is false: your message already reaches it. Set false for explicit reporting or no completion callback.",
+        "Get notified when the prompted agent finishes, errors, or needs permission. Default true, except to the agent that owns you (your parent, or the agent that created you), where it is false: your message already reaches it. False arms no new notification and keeps any you already have on that agent: an earlier send that asked for one still reports.",
       ),
   };
   const topLevelSendAgentPromptInputSchema = {

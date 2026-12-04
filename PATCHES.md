@@ -225,7 +225,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     sync). Stock reaches no one through that leak, since its watch ended at the child's first
     finish; the re-armed watch delivers it and the owner takes a turn on it. The patch reads an
     update of a call already running as no new work, and when nothing ran as the report landed,
-    adopts the next call to start as the one that made it; a send tool's frame ends that wait.
+    adopts the next call to start as the one that made it; a send tool's frame ends that wait
+    (a remote child's send frame can arrive after its report, and the call after it is new work).
     Adoption takes exactly one call, by design: the stream cannot tell the report's own call from
     a new one, so the trade-off is that a report that arrives with no send frame and no call of
     its own, followed by exactly one genuinely new call, loses that turn's `finished`; a second
@@ -287,7 +288,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     `tools/paseo-tools.ts`, for the local and the routed send: an omitted `notifyOnFinish` arms a
     watch, except where the caller's parent label or creator mark names the recipient on its host.
     The agent-scoped schema carries no default, so an omission reaches the handler, and an
-    explicit `true` still arms the watch. A message to an owner already reaches it, and the
+    explicit `true` still arms the watch. Its description says a notify-off send keeps the
+    watches the caller already holds on that agent. A message to an owner already reaches it, and the
     owner's own re-armed watch reports every turn of the caller: a watch the other way made each
     of the owner's turn ends wake the caller while the owner still waited on another agent
     (#11175 reports every one), and each such turn woke the owner again, two model turns a cycle
@@ -350,9 +352,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   silent and armed; a turn started by the stop-time message flush, which runs after the watches
   close, is cut off silently; a remote child that runs and finishes while this daemon is down
   is missed; a crash inside the acknowledgement window repeats one notice; an archived caller's
-  idle watch lingers until the child's next terminal or the next restart; a notice enqueued
-  a record an earlier build of this patch re-armed for a
-  child the caller does not own delivers its next turn's terminal once more, then is removed;
+  idle watch lingers until the child's next terminal or the next restart; a record an earlier
+  build of this patch re-armed for a child the caller does not own delivers its next turn's
+  terminal once more, then is removed;
   an observation that fails before it reports any state of the child, on a host that cannot
   answer `current` either, leaves the limit only the follow's own snapshot, so a watch recovered
   while following that reaches the limit then is one-shot; a remote host that cannot answer
@@ -419,7 +421,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   a rejected gate-open write, two root seats watching each other, a remote child's creator mark, a watch recovered
   while following, and each cycle's final notice under its own message id).
   `internal/observation-stream.airoom.test.ts` drives the gate signal and the queue on the `Host`
-  fake; `internal/report-tracker.airoom.test.ts` drives the tracker with pi's and Codex's shapes. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool:
+  fake; `internal/report-tracker.airoom.test.ts` drives the tracker with pi's and Codex's shapes and a
+  remote report whose send frame arrives after it. `mcp-server.test.ts`, `send_agent_prompt with notifyOnFinish false`, drives the send tool:
   a notify-off send during a turn a notify-on send started, whose watch stays and reports that
   turn's finish once, a routed notify-off send that keeps the caller's watch on that host, and a
   send to the caller's owner, local and routed, that arms no watch unless it asks for one;
