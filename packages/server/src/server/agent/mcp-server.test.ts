@@ -8809,10 +8809,9 @@ describe("local durable finish subscription MCP wiring", () => {
   });
 });
 
-// AIROOM-PATCH(wakeup-each): a send with `notifyOnFinish: false` ends the caller's accepted watches
-// on that child before its prompt is enqueued, and none registered after. A registration still
-// pending dispatch reports its own turn once and ends. A send to the caller's owner is notify-off
-// unless it asks otherwise. The child here is the caller's, so its watches would re-arm.
+// AIROOM-PATCH(wakeup-each): a send with `notifyOnFinish: false` arms no watch and ends none the
+// caller already holds on that child, pending, following or re-armed. A send to the caller's owner
+// is notify-off unless it asks otherwise. The child here is the caller's, so its watches re-arm.
 describe("send_agent_prompt with notifyOnFinish false", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
@@ -8883,39 +8882,19 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
     };
   }
 
-  it("after a send with notify on, leaves no record, and the child's finish sends no notice", async () => {
+  it("during a turn a send with notify on started, keeps that watch, which reports the turn's finish once", async () => {
     const f = await fixture();
     try {
       await f.send({ prompt: "First" });
-      expect(f.records().size).toBe(1);
+      const watch = [...f.records().keys()];
+      expect(watch).toHaveLength(1);
       await f.send({ prompt: "Second", notifyOnFinish: false, activeTurnBehavior: "queue" }, false);
-      expect(f.records().size).toBe(0);
+      expect([...f.records().keys()]).toEqual(watch);
       await f.finish(1, "first done");
       await f.finish(2, "second done");
       await f.sentinel();
-      expect(f.notices()).toHaveLength(1);
-      expect(f.notices()[0]).toContain("sentinel done");
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("keeps a registration still pending dispatch, which reports its own turn once and ends", async () => {
-    const f = await fixture();
-    try {
-      await f.send({ prompt: "Busy", notifyOnFinish: false });
-      await f.send({ prompt: "Queued", activeTurnBehavior: "queue" }, false);
+      expect(f.notices().filter((notice) => notice.includes("first done"))).toHaveLength(1);
       expect(f.records().size).toBe(1);
-      await f.send({ prompt: "Cancel", notifyOnFinish: false, activeTurnBehavior: "queue" }, false);
-      expect(f.records().size).toBe(1);
-      // The two queued prompts dispatch together on the busy turn's end. That turn is reported,
-      // and the watch ends there though the caller owns the child.
-      await f.finish(1, "busy done");
-      await f.finish(2, "queued done");
-      await vi.waitFor(() => expect(f.notices().join("\n")).toContain("queued done"));
-      await vi.waitFor(() => expect(f.records().size).toBe(0));
-      await f.sentinel();
-      expect(f.notices()).toHaveLength(2);
     } finally {
       await f.cleanup();
     }
@@ -8931,7 +8910,7 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
     }
   });
 
-  it("to another host, removes the caller's watch for that child on that host, and arms none toward the caller's owner there", async () => {
+  it("to another host, keeps the caller's watch for that child on that host, and arms none toward the caller's owner there", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const labels: Record<string, string> = {};
     spies.agentManager.getAgent.mockImplementation((agentId: string) =>
@@ -8971,18 +8950,19 @@ describe("send_agent_prompt with notifyOnFinish false", () => {
         false,
       );
     await send({});
-    expect([...serverSubscriptionRecords.get(server)!.values()]).toEqual([
+    const watch = [...serverSubscriptionRecords.get(server)!.values()];
+    expect(watch).toEqual([
       expect.objectContaining({ childAgentId: "remote-child", serverId: "remote" }),
     ]);
     await send({ notifyOnFinish: false });
-    expect(serverSubscriptionRecords.get(server)!.size).toBe(0);
+    expect([...serverSubscriptionRecords.get(server)!.values()]).toEqual(watch);
     // The caller's parent label names the recipient on its host: an omitted flag arms nothing.
     Object.assign(labels, {
       "paseo.parent-agent-id": "remote-child",
       "paseo.parent-server-id": "remote",
     });
     await send({});
-    expect(serverSubscriptionRecords.get(server)!.size).toBe(0);
+    expect([...serverSubscriptionRecords.get(server)!.values()]).toEqual(watch);
   });
 });
 

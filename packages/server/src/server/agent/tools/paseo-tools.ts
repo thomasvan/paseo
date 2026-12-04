@@ -740,14 +740,10 @@ function createToolCatalog(
   ): Promise<FinishRegistration | undefined> {
     if (name !== "send_agent_prompt" || destination === options.serverId || !callerAgentId)
       return undefined;
-    // AIROOM-PATCH(wakeup-each): a send that asks for no notice ends this pair's watch first; a send
-    // to the caller's owner asks for none unless it says otherwise.
-    if (!notifiesOnFinish(input.notifyOnFinish, input.agentId as string, destination)) {
-      await options
-        .finishSubscriptions?.()
-        .cancel({ childAgentId: input.agentId as string, callerAgentId, serverId: destination });
+    // AIROOM-PATCH(wakeup-each): a send to the caller's owner asks for no notice unless it says
+    // otherwise. A send that asks for none arms no watch and ends none the caller holds.
+    if (!notifiesOnFinish(input.notifyOnFinish, input.agentId as string, destination))
       return undefined;
-    }
     return finishSubscriptions().register(
       { childAgentId: input.agentId as string, callerAgentId, serverId: destination },
       true,
@@ -2135,12 +2131,6 @@ function createToolCatalog(
     );
   }
 
-  // AIROOM-PATCH(wakeup-each): an agent's send that asks for no notice ends its watch on the child.
-  async function cancelUnnotified(agentId: string, notifying: boolean): Promise<void> {
-    if (!callerAgentId || notifying) return;
-    await options.finishSubscriptions?.().cancel({ childAgentId: agentId, callerAgentId });
-  }
-
   const PROMPTED_AGENT_NOTIFICATION_GUIDANCE =
     "You will get notified when the prompted agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives.";
 
@@ -2183,8 +2173,6 @@ function createToolCatalog(
                 .register({ childAgentId: agentId, callerAgentId, messageId }, true);
             })()
           : undefined;
-      // AIROOM-PATCH(wakeup-each): a send that asks for no notice ends this pair's watch first.
-      await cancelUnnotified(agentId, notifying);
       function confirmDispatch(_disposition: PromptDispatchDisposition): void {
         notification?.accept();
       }

@@ -41,12 +41,6 @@ export interface FinishSubscription {
    * turn. Absent means the gate is open, as for a fresh registration or a record upstream wrote.
    */
   awaitingTurn?: true;
-  /**
-   * AIROOM-PATCH(wakeup-each): a notify-off send cancelled the pair while this registration was
-   * still pending dispatch. It reports its own turn once and ends without re-arming, across a
-   * restart too. Absent on every other record.
-   */
-  reportsOnce?: true;
 }
 /**
  * Work that will start the child's next turn without a new prompt from the caller.
@@ -118,20 +112,8 @@ export interface FinishSubscriptions {
   ): Promise<FinishRegistration>;
   /** The message was withdrawn before delivery, so there is no completion to report. */
   withdraw(messageId: string): Promise<void>;
-  /**
-   * AIROOM-PATCH(wakeup-each): ends every accepted watch of this caller on this child, following
-   * or waiting, and removes its stored records. A registration still pending dispatch survives,
-   * stored `reportsOnce`, so it reports its own turn once and ends, across a restart too.
-   * Serialized with registration, so it reaches the registrations made before it and none made
-   * after. A notice already enqueued stays enqueued.
-   */
-  cancel(input: FinishSubscriptionPair): Promise<void>;
   close(): Promise<void>;
 }
-export type FinishSubscriptionPair = Pick<
-  FinishSubscription,
-  "callerAgentId" | "childAgentId" | "serverId"
->;
 interface Watch {
   records: FinishSubscription[];
   controller: AbortController;
@@ -155,7 +137,9 @@ interface HeldRead {
   promise: Promise<FinishObservationResult>;
   value?: FinishObservationResult;
 }
-function key(record: FinishSubscriptionPair): string {
+function key(
+  record: Pick<FinishSubscription, "callerAgentId" | "childAgentId" | "serverId">,
+): string {
   return JSON.stringify([record.callerAgentId, record.childAgentId, record.serverId]);
 }
 /** AIROOM-PATCH(wakeup-each): the record as stored with the gate waiting or open. */
@@ -554,7 +538,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     };
     /**
      * AIROOM-PATCH(wakeup-each): the follow's own write, serialized and abort-checked like every
-     * other write of this watch, so a cancel or a supersession is never undone by it. A followed
+     * other write of this watch, so a supersession is never undone by it. A followed
      * child has ended a turn, so the write also opens the gate.
      */
     const followStore: Pick<FinishSubscriptionStore, "put"> = {
@@ -589,13 +573,12 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     /**
      * AIROOM-PATCH(wakeup-each): a settled watch of a child the caller owns waits for the child's
      * next turn instead of ending. Serialized behind registration and supersession, and
-     * abort-checked, so a superseded or cancelled watch's late write cannot bring back a record
-     * that `accept` or `cancel` removed. The re-armed record carries no `followingSince`, so the
-     * follow limit never runs on a watch that is only idle, no `messageId`, because the message
-     * it named has been delivered, and no `reportsOnce`, which only that message's turn had. It
-     * takes a fresh id, one per outcome so a retry after a failed removal rewrites the same
-     * record: upstream names a final notice after its record, and the next cycle's notice is
-     * another message.
+     * abort-checked, so a superseded watch's late write cannot bring back a record that `accept`
+     * removed. The re-armed record carries no `followingSince`, so the follow limit never runs on
+     * a watch that is only idle, and no `messageId`, because the message it named has been
+     * delivered. It takes a fresh id, one per outcome so a retry after a failed removal rewrites
+     * the same record: upstream names a final notice after its record, and the next cycle's
+     * notice is another message.
      */
     async function rearm(id: string): Promise<void> {
       await serialize(async () => {
@@ -609,7 +592,6 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           requireParentOwnership: _captured,
           followingSince: _followed,
           messageId: _delivered,
-          reportsOnce: _once,
           ...kept
         } = watch.records[0]!;
         const next = gated(
@@ -655,7 +637,6 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
      */
     async function rearms(decision: Decision, outcome: FollowOutcome): Promise<boolean> {
       if (!decision.done) return false;
-      if (watch.records.every((kept) => kept.reportsOnce === true)) return false;
       const { notice } = decision;
       if (notice && notice.reason !== "finished" && notice.reason !== "was closed") return false;
       let known = outcome === FOLLOW_LIMIT ? null : outcome;
@@ -895,31 +876,6 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
             stop(watch, group);
             recheckCallerOf(watch);
           }
-      }),
-    // AIROOM-PATCH(wakeup-each): behind every registration made before it; an in-flight re-arm,
-    // follow or gate write of a watch it ends checks the abort inside `serialize` and writes
-    // nothing after this.
-    cancel: (input) =>
-      serialize(async () => {
-        if (closed) throw new Error("Finish subscriptions are closed");
-        const pair = key({ ...input, serverId: normalizeServerId(input.serverId) });
-        const group = watches.get(pair);
-        const pending = new Set<string>();
-        for (const watch of group ?? []) {
-          if (!watch.pending) {
-            stop(watch, group!);
-            continue;
-          }
-          // Its message may ride the turn this send starts, or a held queue's next one.
-          const once = watch.records.map((record) => ({ ...record, reportsOnce: true as const }));
-          for (const record of once) {
-            await deps.store.put(record);
-            pending.add(record.id);
-          }
-          watch.records.splice(0, watch.records.length, ...once);
-        }
-        for (const record of await deps.store.list())
-          if (key(record) === pair && !pending.has(record.id)) await deps.store.remove(record.id);
       }),
     async close() {
       closed = true;
