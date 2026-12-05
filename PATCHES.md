@@ -136,8 +136,9 @@ merge, and see `detached-arg` for what it must do first.
 | [`agent-send-interrupt`](#agent-send-interrupt)                             | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                                                                                           |
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
+| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)                   | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Seven patches, 204 marker sites.
+Eight patches, 213 marker sites.
 
 ## Where the tests live
 
@@ -785,6 +786,30 @@ out-of-band Codex compaction`: the real Codex session against the fake app-serve
   messages arrived. It leaves open how Paseo tracks an accepted compaction before Codex announces
   its turn, and what Stop does in that interval.
 
+## plugin-acp-startup-stderr
+
+A command-backed ACP child that fails `initialize` makes the start fail with
+`ACP provider <id> failed to initialize (<exit code or signal>): <original message>`, followed by
+the child's trailing stderr, unfiltered and capped at 16 KiB, with `[stderr truncated]` before it
+when the cap cut it. The original error stays as `cause`. Without the patch a launcher's refusal
+reached the opener only as `ACP connection closed`, because the runtime discarded stderr. ENOENT,
+the startup timeout, caller cancellation (which still wins over a transport close),
+connector-only transports and post-start failures keep upstream's behaviour.
+
+`AcpStartupDiagnostics` in `acp-internal/connection.ts` owns it: stderr drains for the child's
+whole life and is retained only until `initialize` settles. On failure the runtime waits up to
+one second (never past the startup deadline) for an exiting child to close, so its last stderr
+arrives; a live child that answered `initialize` with an error is closed by the existing cleanup
+after that second. `AcpRuntime` is exported so the cancellation row can observe the abort
+reason before the public request layer drops a cancelled error.
+
+Carry it through a sync by keeping that order: drain, close, then cancellation, then the enriched
+error. Coverage: `packages/plugin/src/server/acp.airoom.test.ts`, with the cap bracketed at
+16,384 and 16,385 bytes; `acp.test.ts` runs unchanged.
+
+Retire when upstream attaches startup stderr to initialization failures and these tests pass
+without the patch.
+
 ## Sync procedure
 
 Derive the patch-owned files, check what upstream changed in them, dry-run the merge, then
@@ -943,11 +968,12 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
  16 interrupted-turn-tasks
  14 compact-reserves-turn
  10 agent-send-interrupt
+  9 plugin-acp-startup-stderr
   9 native-tools-injection-independent
   2 detached-arg
 ```
 
-204 sites under 7 names.
+213 sites under 8 names.
 
 Then merge and verify:
 
@@ -988,6 +1014,10 @@ vt() {
     TMPDIR="$scratch/tmp" HOME="$scratch/home" PASEO_LOCAL_MODELS_DIR="$scratch/local-models" \
     ./node_modules/.bin/vitest run "$@"
 }
+
+# Plugin startup diagnostics, through the root config.
+vt packages/plugin/src/server/acp.airoom.test.ts --maxWorkers=2
+vt packages/plugin/src/server/acp.test.ts --maxWorkers=2
 
 # Server files run from packages/server, under the server's own vitest config (globals,
 # its setup env, a 30 s test timeout), as its npm test scripts do: run from the root,

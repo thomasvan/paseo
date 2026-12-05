@@ -611,7 +611,83 @@ interface AcpToolCallState extends AcpToolCallPresentation {
   included: boolean;
 }
 
-class AcpRuntime {
+// AIROOM-PATCH(plugin-acp-startup-stderr): retain 16 KiB, enough for launcher diagnostics without an unbounded client error.
+class AcpStartupDiagnostics {
+  private stderr: Buffer | null = Buffer.alloc(0);
+  private truncated = false;
+  private closed: Promise<void> | null = null;
+  private status: string | number = "unknown";
+  private spawnFailed = false;
+  private readonly deadline: number;
+
+  constructor(
+    private readonly provider: string,
+    timeoutMs: number,
+  ) {
+    this.deadline = Date.now() + timeoutMs;
+  }
+
+  attach(child: ChildProcessWithoutNullStreams): Promise<never> {
+    this.closed = new Promise((resolve) =>
+      child.once("close", (code, signal) => {
+        this.status = signal ?? code ?? "unknown";
+        resolve();
+      }),
+    );
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (this.stderr === null) return;
+      const combined = Buffer.concat([this.stderr, chunk]);
+      if (combined.length > 16_384) this.truncated = true;
+      this.stderr = Buffer.from(combined.subarray(-16_384));
+    });
+    return new Promise((_resolve, reject) =>
+      child.once("error", (error) => {
+        this.spawnFailed = true;
+        reject(error);
+      }),
+    );
+  }
+
+  release(): void {
+    this.stderr = null;
+  }
+
+  private enrich(error: unknown): boolean {
+    return (
+      this.closed !== null &&
+      !this.spawnFailed &&
+      !(
+        error instanceof Error &&
+        error.message === `ACP provider ${this.provider} did not initialize`
+      )
+    );
+  }
+
+  // An exiting child closes within a moment; a live child that failed initialize is closed by
+  // the caller after this, so waiting longer would only delay its error.
+  async drain(error: unknown, signal?: AbortSignal): Promise<void> {
+    if (this.enrich(error) && !signal?.aborted) {
+      await settlesWithin(this.closed!, Math.min(1_000, Math.max(0, this.deadline - Date.now())));
+    }
+  }
+
+  async failure(error: unknown): Promise<unknown> {
+    if (!this.enrich(error)) return error;
+    // A descendant may keep stderr open after the child exits; never wait indefinitely.
+    await settlesWithin(this.closed!, 1_000);
+    const diagnostic = this.stderr?.toString("utf8") ?? "";
+    const tail = this.truncated ? `[stderr truncated]\n${diagnostic}` : diagnostic;
+    this.release();
+    const reason = error instanceof Error ? error.message : String(error);
+    return new Error(
+      `ACP provider ${this.provider} failed to initialize (${this.status}): ${reason}${tail ? `\n${tail}` : ""}`,
+      { cause: error },
+    );
+  }
+}
+
+// AIROOM-PATCH(plugin-acp-startup-stderr): internal runtime boundary for startup cancellation coverage.
+export class AcpRuntime {
   readonly connection: ClientSideConnection;
   agentCapabilities: AgentCapabilities = {};
   nativeSessionId = "";
@@ -671,10 +747,14 @@ class AcpRuntime {
   private activePrompt: ActivePrompt | null = null;
   private lastUsage: ProviderUsage = {};
 
+  // AIROOM-PATCH(plugin-acp-startup-stderr): retain only initialization diagnostics.
   static async start(options: StartRuntimeOptions): Promise<AcpRuntime> {
     options.signal?.throwIfAborted();
     let child: ChildProcessWithoutNullStreams | null = null;
     let spawnFailure: Promise<never> | null = null;
+    // AIROOM-PATCH(plugin-acp-startup-stderr): diagnostics exist only for command-backed startup.
+    const startupTimeoutMs = options.options.acpOptions?.startupTimeoutMs ?? 10_000;
+    const diagnostics = new AcpStartupDiagnostics(options.options.id, startupTimeoutMs);
     let stream: Stream;
     let closeConnector: (options?: {
       force?: boolean;
@@ -696,8 +776,8 @@ class AcpRuntime {
         env: { ...launch.env, ...options.env },
         stdio: "pipe",
       });
-      spawnFailure = new Promise<never>((_resolve, reject) => child!.once("error", reject));
-      child.stderr.on("data", () => undefined);
+      // AIROOM-PATCH(plugin-acp-startup-stderr): collect until initialization settles.
+      spawnFailure = diagnostics.attach(child);
       const output = Writable.toWeb(child.stdin) as unknown as Parameters<typeof ndJsonStream>[0];
       const rawInput = Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>;
       const input = observePartialWireReads(rawInput, () => onPartialWireRead?.()) as Parameters<
@@ -725,19 +805,24 @@ class AcpRuntime {
             clientInfo: options.clientInfo ?? DEFAULT_CLIENT_INFO,
           }),
         ),
-        options.options.acpOptions?.startupTimeoutMs ?? 10_000,
+        // AIROOM-PATCH(plugin-acp-startup-stderr): share the initialization deadline with stream drainage.
+        startupTimeoutMs,
         `ACP provider ${options.options.id} did not initialize`,
       );
       const initialized = spawnFailure
         ? await Promise.race([initialize, spawnFailure])
         : await initialize;
       options.signal?.throwIfAborted();
+      // AIROOM-PATCH(plugin-acp-startup-stderr): keep draining without retaining post-start output.
+      diagnostics.release();
       runtime.agentCapabilities = initialized.agentCapabilities ?? {};
       return runtime;
     } catch (error) {
+      // AIROOM-PATCH(plugin-acp-startup-stderr): cancellation wins after bounded cleanup.
+      await diagnostics.drain(error, options.signal);
       await runtime.close();
       options.signal?.throwIfAborted();
-      throw error;
+      throw await diagnostics.failure(error); // AIROOM-PATCH(plugin-acp-startup-stderr)
     } finally {
       options.signal?.removeEventListener("abort", closeOnAbort);
     }
