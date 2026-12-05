@@ -76,7 +76,7 @@ it("preserves the startup timeout", async () => {
     "ACP provider refusing did not initialize",
   );
 });
-it("reports a live child's initialize error promptly, with its message and stderr", async () => {
+it("reports a live child's initialize error promptly, with its message and stderr and no status", async () => {
   const provider = await registration(
     `process.stderr.write('live diagnostic');
     require('node:readline').createInterface({ input: process.stdin }).once('line', line => {
@@ -94,8 +94,10 @@ it("reports a live child's initialize error promptly, with its message and stder
     (caught: Error) => caught,
   );
   expect(Date.now() - started).toBeLessThan(5_000);
-  expect(error.message).toContain("refused by policy");
-  expect(error.message).toContain("live diagnostic");
+  // The child was still running, so the kill during cleanup is not reported as its status.
+  expect(error.message).toBe(
+    "ACP provider refusing failed to initialize: refused by policy\nlive diagnostic",
+  );
 });
 it("drains heavy stderr before and after successful initialization", async () => {
   const provider = await registration(`

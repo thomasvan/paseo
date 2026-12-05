@@ -791,8 +791,10 @@ out-of-band Codex compaction`: the real Codex session against the fake app-serve
 
 A command-backed ACP child that fails `initialize` makes the start fail with
 `ACP provider <id> failed to initialize (<exit code or signal>): <original message>`, followed by
-the child's trailing stderr, unfiltered and capped at 16 KiB, with `[stderr truncated]` before it
-when the cap cut it. The original error stays as `cause`. Without the patch a launcher's refusal
+the child's trailing stderr. The parenthesis appears only when the child closed on its own before
+cleanup began: a live child that answered `initialize` with an error is killed by Paseo's cleanup,
+and that kill is not its status. The tail is unfiltered and capped at 16 KiB, with
+`[stderr truncated]` before it when the cap cut it. The original error stays as `cause`. Without the patch a launcher's refusal
 reached the opener only as `ACP connection closed`, because the runtime discarded stderr. ENOENT,
 the startup timeout, caller cancellation (which still wins over a transport close),
 connector-only transports and post-start failures keep upstream's behaviour.

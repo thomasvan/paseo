@@ -616,7 +616,9 @@ class AcpStartupDiagnostics {
   private stderr: Buffer | null = Buffer.alloc(0);
   private truncated = false;
   private closed: Promise<void> | null = null;
-  private status: string | number = "unknown";
+  // Null until the child closes on its own; a close after cleanup began is Paseo's kill, not its status.
+  private status: string | number | null = null;
+  private cleanupStarted = false;
   private spawnFailed = false;
   private readonly deadline: number;
 
@@ -630,7 +632,7 @@ class AcpStartupDiagnostics {
   attach(child: ChildProcessWithoutNullStreams): Promise<never> {
     this.closed = new Promise((resolve) =>
       child.once("close", (code, signal) => {
-        this.status = signal ?? code ?? "unknown";
+        if (!this.cleanupStarted) this.status = signal ?? code ?? "unknown";
         resolve();
       }),
     );
@@ -669,6 +671,7 @@ class AcpStartupDiagnostics {
     if (this.enrich(error) && !signal?.aborted) {
       await settlesWithin(this.closed!, Math.min(1_000, Math.max(0, this.deadline - Date.now())));
     }
+    this.cleanupStarted = true;
   }
 
   async failure(error: unknown): Promise<unknown> {
@@ -679,8 +682,9 @@ class AcpStartupDiagnostics {
     const tail = this.truncated ? `[stderr truncated]\n${diagnostic}` : diagnostic;
     this.release();
     const reason = error instanceof Error ? error.message : String(error);
+    const status = this.status === null ? "" : ` (${this.status})`;
     return new Error(
-      `ACP provider ${this.provider} failed to initialize (${this.status}): ${reason}${tail ? `\n${tail}` : ""}`,
+      `ACP provider ${this.provider} failed to initialize${status}: ${reason}${tail ? `\n${tail}` : ""}`,
       { cause: error },
     );
   }
