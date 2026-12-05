@@ -1090,29 +1090,28 @@ interface AdaptedPluginProvider {
 
 /** Owns the complete plugin-provider adaptation behind the existing core provider boundary. */
 export class PluginAgentClientRegistry {
-  private readonly providers = new Map<string, AdaptedPluginProvider>();
+  // AIROOM-PATCH(plugin-provider-extends): candidate maps publish only after core validation.
+  private providers = new Map<string, AdaptedPluginProvider>();
 
   constructor(private readonly logger: Logger) {}
 
+  // AIROOM-PATCH(plugin-provider-extends): preserve the standalone replacement entry point.
   replace(registrations: readonly ProviderRegistration[]): void {
-    const incoming = new Map<string, ProviderRegistration>();
+    this.prepare(registrations).commit();
+  }
+
+  // AIROOM-PATCH(plugin-provider-extends): validate a candidate without retiring installed runtimes.
+  prepare(registrations: readonly ProviderRegistration[]) {
+    const next = new Map<string, AdaptedPluginProvider>();
     for (const registration of registrations) {
-      if (incoming.has(registration.id)) {
-        throw new Error(`Duplicate plugin provider ID: ${registration.id}`);
+      const id = registration.id; // AIROOM-PATCH(plugin-provider-extends)
+      if (next.has(id)) throw new Error(`Duplicate plugin provider ID: ${id}`);
+      const previous = this.providers.get(id);
+      if (previous?.registration === registration) {
+        next.set(id, previous);
+        continue;
       }
-      incoming.set(registration.id, registration);
-    }
-
-    for (const [id, adapted] of this.providers) {
-      if (incoming.get(id) === adapted.registration) continue;
-      this.providers.delete(id);
-      void Promise.all([...adapted.clients].map((client) => client.shutdown())).catch((error) => {
-        this.logger.warn({ err: error, provider: id }, "Failed to stop plugin provider");
-      });
-    }
-
-    for (const [id, registration] of incoming) {
-      if (this.providers.has(id)) continue;
+      // AIROOM-PATCH(plugin-provider-extends): retirement and startup moved to the candidate's commit.
       const client = new PluginAgentClient(registration);
       const clients = new Set([client]);
       const definition = createPluginProviderDefinition(
@@ -1123,8 +1122,33 @@ export class PluginAgentClientRegistry {
           return configuredClient;
         },
       );
-      this.providers.set(id, { registration, client, definition, clients });
+      next.set(id, { registration, client, definition, clients }); // AIROOM-PATCH(plugin-provider-extends)
     }
+    return {
+      // AIROOM-PATCH(plugin-provider-extends)
+      definitions: Object.fromEntries([...next].map(([id, provider]) => [id, provider.definition])),
+      commit: () => {
+        const retired = [...this.providers].filter(([id, provider]) => next.get(id) !== provider);
+        this.providers = next;
+        for (const [id, adapted] of retired) {
+          void Promise.all([...adapted.clients].map((client) => client.shutdown())).catch(
+            (error) => {
+              this.logger.warn({ err: error, provider: id }, "Failed to stop plugin provider");
+            },
+          );
+        }
+      },
+      discard: () => {
+        for (const [id, adapted] of next) {
+          if (adapted === this.providers.get(id)) continue;
+          void Promise.all([...adapted.clients].map((client) => client.shutdown())).catch(
+            (error) => {
+              this.logger.warn({ err: error, provider: id }, "Failed to discard plugin provider");
+            },
+          );
+        }
+      },
+    };
   }
 
   definitions(): Record<string, RegisteredProviderDefinition> {

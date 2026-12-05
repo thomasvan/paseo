@@ -2147,9 +2147,11 @@ describe("ProviderSnapshotManager applyMutableProviderConfig", () => {
       expect(cwds.map((cwd) => manager.getSnapshot(cwd))).toEqual(previous);
       expect(manager.getSnapshot(cwds[0])).toBe(previous[0]);
       expect(observations).toEqual([]);
+      // AIROOM-PATCH(plugin-provider-extends): an unknown base now waits for plugin registration
+      // instead of failing, so a self-reference stands in as the configuration that cannot prepare.
       expect(() =>
         manager.prepareMutableProviderConfig(
-          { custom: { extends: "missing-provider" } },
+          { custom: { extends: "custom", label: "Custom" } }, // AIROOM-PATCH(plugin-provider-extends)
           { replace: true },
         ),
       ).toThrow();

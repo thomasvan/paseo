@@ -68,7 +68,11 @@ export { AGENT_PROVIDER_DEFINITIONS, getAgentProviderDefinition };
 
 export interface ProviderDefinition extends AgentProviderDefinition {
   /** Effective inputs after overrides and inheritance; plugin registrations are owned separately. */
-  configuration: Omit<ResolvedProvider, "createBaseClient" | "contract"> | null;
+  // AIROOM-PATCH(plugin-provider-extends): the registration factory is not a configuration input.
+  configuration: Omit<
+    ResolvedProvider,
+    "createBaseClient" | "contract" | "createRegisteredClient"
+  > | null;
   iconSvg?: string;
   enabled: boolean;
   /**
@@ -156,6 +160,8 @@ interface ResolvedProvider {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
+  // AIROOM-PATCH(plugin-provider-extends): retain the uncaptured registration factory.
+  createRegisteredClient?: ProviderClientFactory;
   createBaseClient: (logger: Logger) => AgentClient;
   contract: ProviderContract;
 }
@@ -764,7 +770,14 @@ function createRegistryEntry(
     return { discovered: true, catalog };
   };
 
-  const { createBaseClient: _createBaseClient, contract: _contract, ...configuration } = resolved;
+  // AIROOM-PATCH(plugin-provider-extends): keep the registration factory out of the equality that
+  // decides whether a reload rebuilds a client.
+  const {
+    createBaseClient: _createBaseClient,
+    contract: _contract,
+    createRegisteredClient: _createRegisteredClient,
+    ...configuration
+  } = resolved;
   return {
     ...resolved.definition,
     catalogRefresh:
@@ -827,6 +840,7 @@ interface RegisteredProvider {
   override?: ProviderOverride;
 }
 
+// AIROOM-PATCH(plugin-provider-extends): derivatives supply their own merged runtime.
 function resolveRegisteredProvider(input: RegisteredProvider): ResolvedProvider {
   const { definition, override, contract } = input;
   const runtimeSettings = mergeRuntimeSettings(input.runtimeSettings, toRuntimeSettings(override));
@@ -839,6 +853,8 @@ function resolveRegisteredProvider(input: RegisteredProvider): ResolvedProvider 
     enabled: override?.enabled ?? definition.enabledByDefault ?? true,
     derivedFromProviderId: null,
     providerOptions: configuredProviderOptions(override),
+    // AIROOM-PATCH(plugin-provider-extends): never reuse the base client closure.
+    createRegisteredClient: input.createClient,
     createBaseClient: (logger) => input.createClient(logger, runtimeSettings),
     contract,
   };
@@ -883,11 +899,25 @@ function buildResolvedBuiltinProviders(
   return resolvedProviders;
 }
 
+// AIROOM-PATCH(plugin-provider-extends): a base is direct; self-reference and custom chains are
+// refused whatever the config order, because neither depends on plugin registration timing.
+function assertDirectBases(providerOverrides: Record<string, ProviderOverride>): void {
+  for (const [id, override] of Object.entries(providerOverrides)) {
+    if (!override.extends || override.extends === "acp") continue;
+    if (override.extends === id || providerOverrides[override.extends]?.extends) {
+      throw new Error(`Custom provider '${id}' must extend a direct registered provider`);
+    }
+  }
+}
+
+// AIROOM-PATCH(plugin-provider-extends): resolve direct registered plugin bases.
 function addDerivedProviders(
   resolvedProviders: Map<string, ResolvedProvider>,
   providerOverrides: Record<string, ProviderOverride>,
   options: Pick<BuildProviderRegistryOptions, "managedProcesses" | "openCodeBridge">,
 ): void {
+  // AIROOM-PATCH(plugin-provider-extends): reject chains before any derivative resolves.
+  assertDirectBases(providerOverrides);
   for (const [providerId, override] of Object.entries(providerOverrides)) {
     if (resolvedProviders.has(providerId) || BUILTIN_PROVIDER_IDS.includes(providerId)) {
       continue;
@@ -956,18 +986,18 @@ function addDerivedProviders(
 
     const baseProviderId = override.extends;
     const baseProvider = resolvedProviders.get(baseProviderId);
-    if (!baseProvider) {
-      throw new Error(
-        `Custom provider '${providerId}' extends unknown provider '${baseProviderId}'`,
-      );
-    }
+    // AIROOM-PATCH(plugin-provider-extends): missing plugins defer until registration, without a generic ACP fallback.
+    if (!baseProvider) continue;
 
     const mergedRuntimeSettings = mergeRuntimeSettings(
       baseProvider.runtimeSettings,
       toRuntimeSettings(override),
     );
     const baseDefinition = baseProvider.definition;
-    const baseFactory = getProviderClientFactory(baseProviderId);
+    // AIROOM-PATCH(plugin-provider-extends): built-ins retain their custom-provider context below.
+    const baseFactory = BUILTIN_PROVIDER_IDS.includes(baseProviderId)
+      ? getProviderClientFactory(baseProviderId)
+      : baseProvider.createRegisteredClient!;
     const providerOptions = configuredProviderOptions(override) ?? baseProvider.providerOptions;
 
     resolvedProviders.set(providerId, {

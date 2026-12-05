@@ -322,6 +322,8 @@ export class ProviderSnapshotManager {
   /** Installation links and versions; separate from availability and discovery. */
   readonly installations: ProviderInstallations;
   private pluginProvidersSettled = false;
+  // AIROOM-PATCH(plugin-provider-extends): warnings are episodes of an unresolved configured pair.
+  private readonly unresolvedBases = new Set<string>();
   private readonly catalogCache: ProviderCatalogCache | null;
   private readonly refreshSchedule: ProviderRefreshSchedule | null;
 
@@ -564,15 +566,28 @@ export class ProviderSnapshotManager {
     this.warnUnknownProviderOverrides();
   }
 
+  // AIROOM-PATCH(plugin-provider-extends): suppress missing-base warnings until settlement and rearm on resolution.
   private warnUnknownProviderOverrides(): void {
     if (!this.pluginProvidersSettled) return;
+    const unresolved = new Set<string>(); // AIROOM-PATCH(plugin-provider-extends)
     for (const [provider, override] of Object.entries(this.providerOverrides ?? {})) {
-      if (!override.extends && !this.generation.definitions[provider]) {
+      if (this.generation.definitions[provider]) continue; // AIROOM-PATCH(plugin-provider-extends)
+      if (!override.extends) {
         this.logger.warn({ provider }, "Provider override matches no registered provider");
+        continue; // AIROOM-PATCH(plugin-provider-extends)
+      }
+      const base = override.extends;
+      const pair = JSON.stringify([provider, base]);
+      unresolved.add(pair);
+      if (!this.unresolvedBases.has(pair)) {
+        this.logger.warn({ provider, base }, "Provider extends no registered provider");
       }
     }
+    this.unresolvedBases.clear(); // AIROOM-PATCH(plugin-provider-extends)
+    for (const pair of unresolved) this.unresolvedBases.add(pair);
   }
 
+  // AIROOM-PATCH(plugin-provider-extends): prepare clients and registry before publishing or retirement.
   replacePluginProviders(
     registrations: readonly ProviderRegistration[],
   ): AgentManagerProviderState {
@@ -585,38 +600,63 @@ export class ProviderSnapshotManager {
     const clients = { ...this.providerClients };
     // Materialize fallible installed clients before retiring any plugin runtime.
     this.createAgentManagerState(this.generation.definitions, clients);
-    this.pluginProviders.replace(registrations);
-    const plugins = this.pluginProviders.definitions();
-    const retiredProviders = Object.keys(previousPlugins).filter(
-      (provider) =>
-        previousPlugins[provider] !== plugins[provider] &&
-        !this.providerOverrides?.[provider]?.extends,
-    );
-    const definitions = this.buildRegistry(this.runtimeSettings, this.providerOverrides);
-    const changed = new Set<AgentProvider>();
-    for (const provider of new Set([...this.generation.order, ...Object.keys(definitions)])) {
-      const before = this.generation.definitions[provider];
-      const after = definitions[provider];
-      const registrationChanged =
-        previousPlugins[provider] !== plugins[provider] &&
-        !this.providerOverrides?.[provider]?.extends;
-      if (
-        registrationChanged ||
-        !before ||
-        !after ||
-        !isDeepStrictEqual(before.configuration, after.configuration)
-      ) {
-        changed.add(provider);
-        delete clients[provider];
-      } else {
-        definitions[provider] = before;
+    // AIROOM-PATCH(plugin-provider-extends): staging owns new clients until the generation is validated.
+    const candidate = this.pluginProviders.prepare(registrations);
+    const plugins = candidate.definitions;
+    try {
+      const definitions = this.buildRegistry(this.runtimeSettings, this.providerOverrides, plugins);
+      const retiredProviders: AgentProvider[] = [];
+      const changed = new Set<AgentProvider>();
+      for (const provider of new Set([...this.generation.order, ...Object.keys(definitions)])) {
+        const before = this.generation.definitions[provider];
+        const after = definitions[provider];
+        // AIROOM-PATCH(plugin-provider-extends): registration identity follows the direct base, not config equality.
+        const base = this.registrationBase(provider, before, after);
+        const registrationChanged = base !== null && previousPlugins[base] !== plugins[base];
+        if (before && registrationChanged) retiredProviders.push(provider);
+        if (
+          registrationChanged ||
+          !before ||
+          !after ||
+          !isDeepStrictEqual(before.configuration, after.configuration)
+        ) {
+          changed.add(provider);
+          delete clients[provider];
+        } else {
+          definitions[provider] = before;
+        }
       }
+      for (const client of Object.values(clients)) this.ownedClients.add(client);
+      const generation = this.createGeneration(
+        definitions,
+        this.providerOverrides,
+        (provider) => provider in plugins,
+      );
+      const state = this.createAgentManagerState(definitions, clients);
+      // AIROOM-PATCH(plugin-provider-extends): all fallible work precedes retirement.
+      candidate.commit();
+      this.installGeneration(generation, clients, changed);
+      return { ...state, retiredProviders };
+    } catch (error) {
+      candidate.discard();
+      throw error;
     }
-    for (const client of Object.values(clients)) this.ownedClients.add(client);
-    const generation = this.createGeneration(definitions, this.providerOverrides);
-    const state = this.createAgentManagerState(definitions, clients);
-    this.installGeneration(generation, clients, changed);
-    return { ...state, retiredProviders };
+    // AIROOM-PATCH(plugin-provider-extends): installation now happens inside the staged try above.
+  }
+
+  // AIROOM-PATCH(plugin-provider-extends): the plugin registration a provider is served by.
+  // A provider whose own override extends something is backed only by what it extends, so a
+  // same-ID plugin it shadows is not its registration.
+  private registrationBase(
+    provider: AgentProvider,
+    before: ProviderDefinition | undefined,
+    after: ProviderDefinition | undefined,
+  ): string | null {
+    return (
+      before?.derivedFromProviderId ??
+      after?.derivedFromProviderId ??
+      (this.providerOverrides?.[provider]?.extends ? null : provider)
+    );
   }
 
   private ensureClient(
@@ -1018,14 +1058,17 @@ export class ProviderSnapshotManager {
     this.stopped.abort(new Error("Provider snapshot manager stopped"));
   }
 
+  // AIROOM-PATCH(plugin-provider-extends): stage against candidate definitions without changing installed registrations.
   private buildRegistry(
     runtimeSettings: AgentProviderRuntimeSettingsMap | undefined,
     providerOverrides: Record<string, ProviderOverride> | undefined,
+    pluginProviders = this.pluginProviders.definitions(), // AIROOM-PATCH(plugin-provider-extends)
   ): Record<AgentProvider, ProviderDefinition> {
     const registry = buildProviderRegistry(this.logger, {
       runtimeSettings,
       providerOverrides,
-      pluginProviders: this.pluginProviders.definitions(),
+      // AIROOM-PATCH(plugin-provider-extends): candidate or installed definitions.
+      pluginProviders,
       workspaceGitService: this.workspaceGitService,
       managedProcesses: this.managedProcesses,
       openCodeBridge: this.openCodeBridge,
@@ -1153,9 +1196,13 @@ export class ProviderSnapshotManager {
     }
   }
 
+  // AIROOM-PATCH(plugin-provider-extends): a staged candidate names its own plugins before it is installed.
   private createGeneration(
     definitions: Record<AgentProvider, ProviderDefinition>,
     overrides: Record<string, ProviderOverride> | undefined,
+    isPlugin: (provider: AgentProvider) => boolean = (provider) =>
+      // AIROOM-PATCH(plugin-provider-extends)
+      this.pluginProviders.has(provider),
   ): RegistryGeneration {
     const order = Object.keys(definitions);
     const providerStates = new Map<
@@ -1170,7 +1217,7 @@ export class ProviderSnapshotManager {
         continue;
       }
       const custom =
-        this.pluginProviders.has(provider) ||
+        isPlugin(provider) || // AIROOM-PATCH(plugin-provider-extends)
         (!BUILTIN_PROVIDER_IDS.includes(provider) && !!overrides?.[provider]?.extends);
       providerStates.set(provider, {
         discoveryLimit: previous?.discoveryLimit ?? pLimit({ concurrency: 4, rejectOnClear: true }),

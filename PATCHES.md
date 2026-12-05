@@ -137,8 +137,9 @@ merge, and see `detached-arg` for what it must do first.
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 | [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)                   | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`plugin-provider-extends`](#plugin-provider-extends)                       | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Eight patches, 213 marker sites.
+Nine patches, 255 marker sites.
 
 ## Where the tests live
 
@@ -810,6 +811,50 @@ error. Coverage: `packages/plugin/src/server/acp.airoom.test.ts`, with the cap b
 Retire when upstream attaches startup stderr to initialization failures and these tests pass
 without the patch.
 
+## plugin-provider-extends
+
+A custom provider in `agents.providers` may `extends:` a registered plugin provider, such as
+`antigravity`, as it may a built-in. The derivative keeps its own id, label, command, env, models
+and enabled state; the plugin's registration serves it, so its turn handling, persistence and
+transformers are the plugin's. Upstream accepted only built-ins and `acp` as bases
+(`provider-config.ts`), and its registry built a derivative from a built-in factory, so a plugin
+could be configured only by overriding its own entry, one entry per plugin. The room needs two
+gated entries on Antigravity's turn handling, a Reader and a Worker.
+
+The schema accepts any provider-id-shaped base, and the registry decides the rest:
+
+- **Bases are direct.** A base is a built-in or a registered plugin. Self-reference and a base
+  that itself extends something are refused at registry construction, whatever the config
+  order (`assertDirectBases` in `provider-registry.ts`).
+- **A missing base waits.** The registry is first built before plugins register, so a derivative
+  whose base is not registered is left out, not refused. After `settlePluginProviders`, each
+  unresolved (derivative, base) pair logs `Provider extends no registered provider` once; the
+  pair rearms when it resolves or its config changes or goes. A removed or disabled plugin is a
+  missing base.
+- **Each derivative gets its own client.** `ResolvedProvider.createRegisteredClient` keeps the
+  plugin's uncaptured factory, and the derivative calls it with its merged runtime settings, so
+  it launches with its own command and env. The factory stays out of `configuration`, the
+  equality that decides whether a reload rebuilds a client.
+- **Replacement stages before it retires.** `PluginAgentClientRegistry.prepare` builds a
+  candidate without touching the installed runtimes; `replacePluginProviders` builds the
+  registry, the generation and the clients from it, and only then commits, which retires the
+  replaced runtimes. A rejected candidate is discarded and the installed registration keeps
+  serving. A derivative counts as changed when its base's registration changed, so it is
+  retired and rebuilt with the plugin; a provider whose own override extends something is not
+  backed by a same-id plugin it shadows.
+- **Usage stays the plugin's.** A derivative's usage environment reports the plugin id with the
+  derivative's own launch; `wrapSessionProvider` is unchanged, so built-in derivatives keep
+  their attribution too.
+
+Carry it through a sync by keeping those five rules. Coverage:
+`packages/server/src/server/agent/plugin-provider-extends.airoom.test.ts` drives the snapshot
+manager with a fake plugin; `persisted-config.test.ts` (an unregistered plugin base parses) and
+`provider-snapshot-manager.test.ts` (a self-reference stands in for the unknown base that no
+longer fails preparation) are adapted in place.
+
+Retire when upstream lets a custom provider extend a registered plugin with these rules and
+these tests pass without the patch.
+
 ## Sync procedure
 
 Derive the patch-owned files, check what upstream changed in them, dry-run the merge, then
@@ -964,6 +1009,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 
 ```
 122 wakeup-each
+ 42 plugin-provider-extends
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -973,7 +1019,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-213 sites under 8 names.
+255 sites under 9 names.
 
 Then merge and verify:
 
@@ -1041,6 +1087,11 @@ vt src/server/agent/mcp-server.test.ts
 vt src/server/agent/providers/opencode/bridge.test.ts
 vt src/server/agent/agent-manager.test.ts
 vt src/server/agent/provider-registry-wrap.test.ts
+vt src/server/agent/plugin-provider-extends.airoom.test.ts
+vt src/server/agent/provider-snapshot-manager.test.ts
+vt src/server/agent/provider-registry.test.ts
+vt src/server/agent/plugin-provider.test.ts
+vt src/server/persisted-config.test.ts
 vt src/server/agent/providers/codex-app-server-agent.test.ts
 vt src/server/agent/providers/codex-interrupted-turn-terminals.test.ts
 vt src/server/agent/providers/claude/agent.test.ts

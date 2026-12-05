@@ -69,11 +69,12 @@ export const ProviderOverrideSchema = z.object({
 const BUILTIN_PROVIDER_IDS = ["claude", "codex", "copilot", "opencode", "pi", "omp"] as const;
 const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 
+// AIROOM-PATCH(plugin-provider-extends): plugin registration follows config parsing.
 export const ProviderOverridesSchema = z
   .record(z.string(), ProviderOverrideSchema)
   .superRefine((providers, ctx) => {
     const builtinProviderIdSet = new Set<string>(BUILTIN_PROVIDER_IDS);
-    const validExtendsValues = new Set<string>([...BUILTIN_PROVIDER_IDS, "acp"]);
+    // AIROOM-PATCH(plugin-provider-extends): registry construction validates direct bases.
 
     for (const [providerId, provider] of Object.entries(providers)) {
       if (!PROVIDER_ID_PATTERN.test(providerId)) {
@@ -96,7 +97,8 @@ export const ProviderOverridesSchema = z
         });
       }
 
-      if (provider.extends && !validExtendsValues.has(provider.extends)) {
+      // AIROOM-PATCH(plugin-provider-extends): preserve the config provider-id alphabet.
+      if (provider.extends && !PROVIDER_ID_PATTERN.test(provider.extends)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: [providerId, "extends"],
