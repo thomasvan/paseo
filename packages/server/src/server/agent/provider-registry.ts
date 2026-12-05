@@ -911,10 +911,12 @@ function assertDirectBases(providerOverrides: Record<string, ProviderOverride>):
 }
 
 // AIROOM-PATCH(plugin-provider-extends): resolve direct registered plugin bases.
+// AIROOM-PATCH(plugin-provider-extends): unlistedBases are plugins that serve only as bases.
 function addDerivedProviders(
   resolvedProviders: Map<string, ResolvedProvider>,
   providerOverrides: Record<string, ProviderOverride>,
   options: Pick<BuildProviderRegistryOptions, "managedProcesses" | "openCodeBridge">,
+  unlistedBases: ReadonlyMap<string, ResolvedProvider> = new Map(), // AIROOM-PATCH(plugin-provider-extends)
 ): void {
   // AIROOM-PATCH(plugin-provider-extends): reject chains before any derivative resolves.
   assertDirectBases(providerOverrides);
@@ -985,7 +987,7 @@ function addDerivedProviders(
     }
 
     const baseProviderId = override.extends;
-    const baseProvider = resolvedProviders.get(baseProviderId);
+    const baseProvider = resolvedProviders.get(baseProviderId) ?? unlistedBases.get(baseProviderId); // AIROOM-PATCH(plugin-provider-extends)
     // AIROOM-PATCH(plugin-provider-extends): missing plugins defer until registration, without a generic ACP fallback.
     if (!baseProvider) continue;
 
@@ -1041,18 +1043,22 @@ export function buildProviderRegistry(
     },
     options?.isDev === true,
   );
+  const unlistedBases = new Map<string, ResolvedProvider>(); // AIROOM-PATCH(plugin-provider-extends)
   for (const [provider, definition] of Object.entries(options?.pluginProviders ?? {})) {
     if (resolvedProviders.has(provider)) {
       throw new Error(`Plugin provider '${provider}' conflicts with a built-in provider`);
     }
     const override = providerOverrides[provider];
-    if (definition.requiresConfiguration && !override) continue;
+    // AIROOM-PATCH(plugin-provider-extends): a plugin that requires configuration and has no entry of
+    // its own is not listed, but it still serves as a base: a derivative is its configuration.
+    const listed = !definition.requiresConfiguration || override !== undefined;
 
     if (override?.extends) {
       logger.warn({ provider }, "Plugin provider shadowed by configured provider");
       continue;
     }
-    resolvedProviders.set(
+    const target = listed ? resolvedProviders : unlistedBases; // AIROOM-PATCH(plugin-provider-extends)
+    target.set(
       provider,
       resolveRegisteredProvider({
         definition,
@@ -1066,10 +1072,15 @@ export function buildProviderRegistry(
       }),
     );
   }
-  addDerivedProviders(resolvedProviders, providerOverrides, {
-    managedProcesses: options?.managedProcesses,
-    openCodeBridge: options?.openCodeBridge,
-  });
+  addDerivedProviders(
+    resolvedProviders,
+    providerOverrides,
+    {
+      managedProcesses: options?.managedProcesses,
+      openCodeBridge: options?.openCodeBridge,
+    },
+    unlistedBases, // AIROOM-PATCH(plugin-provider-extends)
+  );
 
   return Object.fromEntries(
     [...resolvedProviders.entries()].map(([provider, resolved]) => [

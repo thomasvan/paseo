@@ -190,6 +190,28 @@ describe("a custom provider extending a plugin provider", () => {
     }
   });
 
+  test("a plugin that requires configuration serves a derivative as its base without being listed itself", async () => {
+    const plugin = fakePlugin("configured");
+    const { logger, missingBase } = warnings();
+    const subject = manager({ "plug-a": DERIVATIVES["plug-a"]! }, logger);
+    try {
+      subject.replacePluginProviders([{ ...plugin.registration, requiresConfiguration: true }]);
+      subject.settlePluginProviders();
+      expect(subject.hasProvider("fake-plugin")).toBe(false);
+      expect(subject.hasProvider("plug-a")).toBe(true);
+      expect(missingBase()).toEqual([]);
+
+      const client = subject.getAgentManagerProviderState().clients["plug-a"]!;
+      const session = await client.createSession({ provider: "plug-a", cwd: tmpdir() });
+      expect(session.provider).toBe("plug-a");
+      await session.close();
+      expect(plugin.launches.map((launch) => launch.args.at(-1))).toContain("role-a");
+    } finally {
+      await subject.shutdown();
+      subject.destroy();
+    }
+  });
+
   test("a derivative's turn ends when the plugin ends it, as a deferred plugin turn requires", async () => {
     const plugin = fakePlugin("first");
     const subject = manager(DERIVATIVES);

@@ -139,7 +139,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)                   | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 | [`plugin-provider-extends`](#plugin-provider-extends)                       | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Nine patches, 255 marker sites.
+Nine patches, 262 marker sites.
 
 ## Where the tests live
 
@@ -827,7 +827,9 @@ The schema accepts any provider-id-shaped base, and the registry decides the res
 
 - **Bases are direct.** A base is a built-in or a registered plugin. Self-reference and a base
   that itself extends something are refused at registry construction, whatever the config
-  order (`assertDirectBases` in `provider-registry.ts`).
+  order (`assertDirectBases` in `provider-registry.ts`). A plugin that sets
+  `requiresConfiguration` and has no entry of its own stays unlisted, as upstream leaves it, but
+  still serves as a base: a derivative is its configuration (`unlistedBases`).
 - **A missing base waits.** The registry is first built before plugins register, so a derivative
   whose base is not registered is left out, not refused. After `settlePluginProviders`, each
   unresolved (derivative, base) pair logs `Provider extends no registered provider` once; the
@@ -1011,7 +1013,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 
 ```
 122 wakeup-each
- 42 plugin-provider-extends
+ 49 plugin-provider-extends
  31 codex-foreground-release
  16 interrupted-turn-tasks
  14 compact-reserves-turn
@@ -1021,7 +1023,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-255 sites under 9 names.
+262 sites under 9 names.
 
 Then merge and verify:
 
