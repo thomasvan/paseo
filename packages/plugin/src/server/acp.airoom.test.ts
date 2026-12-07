@@ -1,4 +1,4 @@
-// AIROOM-PATCH coverage (plugin-acp-startup-stderr)
+// AIROOM-PATCH coverage (plugin-acp-startup-stderr, provider-system-prompt-file)
 import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -146,4 +146,99 @@ it("caller cancellation wins over initialize transport close", async () => {
     controller.abort(reason);
   }
   expect(await outcome).toBe(reason);
+});
+
+// AIROOM-PATCH(provider-system-prompt-file)
+it("reads the current launcher generation for each session on one connection", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "acp-prompt-"));
+  directories.push(directory);
+  const file = path.join(directory, "law.md");
+  const next = path.join(directory, "next.md");
+  const received = path.join(directory, "received.json");
+  const launcher = path.join(directory, "launcher.cjs");
+  await writeFile(
+    launcher,
+    `
+    const fs = require('node:fs');
+    const body = fs.readFileSync(${JSON.stringify(next)}, 'utf8');
+    if (body === 'missing') fs.rmSync(${JSON.stringify(file)}, {force:true});
+    else if (body === 'directory') { fs.rmSync(${JSON.stringify(file)}, {force:true}); fs.mkdirSync(${JSON.stringify(file)}); }
+    else fs.writeFileSync(${JSON.stringify(file)}, body);
+    require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const m = JSON.parse(line);
+      let result = {};
+      if (m.method === 'initialize') result = {protocolVersion:1,agentCapabilities:{}};
+      if (m.method === 'session/new') {
+        fs.writeFileSync(${JSON.stringify(received)}, JSON.stringify(m.params));
+        result = {sessionId:'native'};
+      }
+      if (m.id !== undefined) process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');
+    });
+  `,
+  );
+  const provider = runAcpProvider({
+    id: "prompt",
+    label: "Prompt",
+    command: [process.execPath, launcher],
+    transformers: [
+      { sessionOpen: (context) => ({ metadata: { law: context.systemPrompt ?? null } }) },
+    ],
+  });
+  await writeFile(next, "probe law");
+  const connection = await provider.connect({ versions: [1], capabilities: [] });
+  const events: import("./provider.js").ProviderEvent[] = [];
+  connection.onEvent((event) => events.push(event));
+  try {
+    for (const [index, body] of [
+      "first whole law\n",
+      "second whole law\n",
+      "  ",
+      "missing",
+      "directory",
+    ].entries()) {
+      await writeFile(next, body);
+      await rm(received, { force: true });
+      const sessionId = `session-${index}`;
+      await connection.send({
+        type: "session.open",
+        requestId: sessionId,
+        sessionId,
+        config: {
+          cwd: directory,
+          env: {},
+          mcpServers: {},
+          settings: {},
+          persist: true,
+          systemPrompt: "agent\n\ndaemon",
+          systemPromptFile: file,
+        },
+        history: "skip",
+      });
+      await expect
+        .poll(() =>
+          events.some(
+            (event) =>
+              (event.type === "session.ready" || event.type === "request.failed") &&
+              event.requestId === sessionId,
+          ),
+        )
+        .toBe(true);
+      if (index < 2) {
+        expect(JSON.parse(await readFile(received, "utf8"))._meta).toEqual({
+          law: `agent\n\ndaemon\n\n${body}`,
+        });
+        expect(
+          events.some((event) => event.type === "session.ready" && event.sessionId === sessionId),
+        ).toBe(true);
+        await connection.send({ type: "session.close", requestId: `close-${index}`, sessionId });
+      } else {
+        expect(
+          events.some((event) => event.type === "request.failed" && event.requestId === sessionId),
+        ).toBe(true);
+        await expect(readFile(received)).rejects.toThrow("ENOENT");
+      }
+    }
+  } finally {
+    await connection.close();
+  }
 });

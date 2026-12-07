@@ -313,14 +313,13 @@ function mergeRuntimeSettings(
   base: ProviderRuntimeSettings | undefined,
   override: ProviderRuntimeSettings | undefined,
 ): ProviderRuntimeSettings | undefined {
-  if (!base && !override) {
-    return undefined;
-  }
+  if (!base) return override;
+  if (!override) return base;
 
   return {
-    command: override?.command ?? base?.command,
+    command: override.command ?? base.command,
     // AIROOM-PATCH(provider-system-prompt-file)
-    systemPromptFile: { ...base, ...override }.systemPromptFile,
+    systemPromptFile: override.systemPromptFile ?? base.systemPromptFile,
     env:
       base?.env || override?.env
         ? {

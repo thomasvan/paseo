@@ -231,6 +231,8 @@ export interface ProviderSessionConfig {
   cwd: string;
   env: Readonly<Record<string, string>>;
   systemPrompt?: string;
+  // AIROOM-PATCH(provider-system-prompt-file)
+  systemPromptFile?: string;
   mcpServers: Readonly<Record<string, ProviderMcpServerConfig>>;
   toolPolicy?: ProviderToolPolicy;
   model?: string;
@@ -944,6 +946,8 @@ const sessionConfigSchema = z
     cwd: z.string(),
     env: z.record(z.string(), z.string()),
     systemPrompt: z.string().optional(),
+    // AIROOM-PATCH(provider-system-prompt-file): read after the session launcher renders.
+    systemPromptFile: z.string().optional(),
     mcpServers: z.record(z.string(), mcpServerSchema),
     toolPolicy: toolPolicySchema.optional(),
     model: z.string().optional(),

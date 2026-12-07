@@ -295,46 +295,57 @@ function eventsOfType(events: AgentStreamEvent[], type: AgentStreamEvent["type"]
   return events.filter((event) => event.type === type);
 }
 
-// AIROOM-PATCH(provider-system-prompt-file): registry-to-session refresh and refusal.
-test("provider prompt files refresh per open and missing or empty files refuse sessions", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "provider-prompt-"));
-  const file = join(directory, "law.md");
+// AIROOM-PATCH(provider-system-prompt-file): inherited paths survive unrelated overrides.
+test("provider prompt paths inherit or override through derivatives", async () => {
   const harness = createProviderHarness();
   const logger = createTestLogger();
   const plugins = new PluginAgentClientRegistry(logger);
   plugins.replace([harness.registration]);
+  const base = join(tmpdir(), "base-law.md");
+  const own = join(tmpdir(), "own-law.md");
   const definitions = buildProviderRegistry(logger, {
     pluginProviders: plugins.definitions(),
     providerOverrides: {
-      "plugin-direct": ProviderOverrideSchema.parse({ systemPromptFile: file }),
+      "plugin-direct": ProviderOverrideSchema.parse({ systemPromptFile: base }),
+      inherited: ProviderOverrideSchema.parse({
+        extends: "plugin-direct",
+        label: "Derivative",
+        command: [process.execPath],
+        env: { ROLE: "inherited" },
+        disallowedTools: ["forbidden"],
+      }),
+      overridden: ProviderOverrideSchema.parse({
+        extends: "plugin-direct",
+        label: "Derivative",
+        systemPromptFile: own,
+      }),
     },
   });
-  const client = definitions["plugin-direct"].createClient(logger);
-  const config = {
-    provider: "plugin-direct",
-    cwd: directory,
-    systemPrompt: "agent",
-    daemonAppendSystemPrompt: "daemon",
-  };
   try {
-    for (const body of ["first whole law\n", "second whole law\n"]) {
-      await writeFsFile(file, body);
-      const session = await client.createSession(config);
-      const opens = harness.inputs.filter((input) => input.type === "session.open");
-      expect(opens.at(-1)!.config.systemPrompt).toBe(`agent\n\ndaemon\n\n${body}`);
-      await session.close();
+    for (const [provider, file] of [
+      ["plugin-direct", base],
+      ["inherited", base],
+      ["overridden", own],
+    ]) {
+      const client = definitions[provider]!.createClient(logger);
+      try {
+        const session = await client.createSession({
+          provider,
+          cwd: tmpdir(),
+          systemPrompt: "agent",
+          daemonAppendSystemPrompt: "daemon",
+        });
+        const open = harness.inputs.findLast((input) => input.type === "session.open")!;
+        expect(open.config.systemPromptFile).toBe(file);
+        expect(open.config.systemPrompt).toBe("agent\n\ndaemon");
+        await session.close();
+      } finally {
+        await client.shutdown?.();
+      }
     }
-    const count = harness.inputs.filter((input) => input.type === "session.open").length;
-    await writeFsFile(file, "  ");
-    await expect(client.createSession(config)).rejects.toThrow("empty");
-    await rm(file);
-    await expect(client.createSession(config)).rejects.toThrow("ENOENT");
-    expect(harness.inputs.filter((input) => input.type === "session.open")).toHaveLength(count);
     expect(() => ProviderOverrideSchema.parse({ systemPromptFile: "relative.md" })).toThrow();
   } finally {
-    await client.shutdown?.();
     await plugins.shutdown();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 

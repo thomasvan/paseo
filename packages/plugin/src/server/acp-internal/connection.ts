@@ -1,5 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
+// AIROOM-PATCH(provider-system-prompt-file)
+import { readFile } from "node:fs/promises";
 import { spawnProcess, terminateProcess } from "../process.js";
 import { Readable, Writable } from "node:stream";
 import {
@@ -907,6 +909,14 @@ export class AcpRuntime {
     connectionCapabilities: readonly ProviderCapability[],
     isConnectionClosed: () => boolean,
   ): Promise<readonly ProviderCapability[]> {
+    // AIROOM-PATCH(provider-system-prompt-file): this runtime's launcher has initialized.
+    let systemPrompt = input.config.systemPrompt;
+    if (input.config.systemPromptFile) {
+      const body = await readFile(input.config.systemPromptFile, "utf8");
+      if (!body.trim())
+        throw new Error(`Provider system prompt file is empty: ${input.config.systemPromptFile}`);
+      systemPrompt = systemPrompt ? `${systemPrompt}\n\n${body}` : body;
+    }
     const mcpServers = toAcpMcpServers(input.config);
     this.mcpServerNames = mcpServers.map((server) => server.name);
     let nativeSessionId = readNativeSessionId(input.persistence);
@@ -914,7 +924,7 @@ export class AcpRuntime {
     for (const transformer of this.transformers) {
       const prepared = transformer.sessionOpen?.({
         persistence: input.persistence,
-        systemPrompt: input.config.systemPrompt,
+        systemPrompt,
         agentMetadata: jsonValue(this.agentCapabilities._meta ?? null),
       });
       nativeSessionId ??= prepared?.sessionId ?? null;

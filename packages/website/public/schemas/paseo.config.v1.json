@@ -399,6 +399,10 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "systemPromptFile": {
+                "type": "string",
+                "pattern": "^(?:\\/|[A-Za-z]:[\\\\/])"
+              },
               "extends": {
                 "type": "string"
               },
