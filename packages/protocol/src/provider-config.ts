@@ -22,7 +22,13 @@ export const ProviderCommandSchema = z.discriminatedUnion("mode", [
   ProviderCommandReplaceSchema,
 ]);
 
+// AIROOM-PATCH(provider-system-prompt-file): required prompt input for plugin sessions.
 export const ProviderRuntimeSettingsSchema = z.object({
+  // AIROOM-PATCH(provider-system-prompt-file): absolute paths avoid daemon-cwd ambiguity.
+  systemPromptFile: z
+    .string()
+    .regex(/^(?:\/|[A-Za-z]:[\\/])/)
+    .optional(),
   command: ProviderCommandSchema.optional(),
   env: z.record(z.string(), z.string()).optional(),
   disallowedTools: z.array(z.string()).optional(),
@@ -48,7 +54,13 @@ export const ProviderProfileModelSchema = z.object({
   thinkingOptions: z.array(ProviderProfileThinkingOptionSchema).optional(),
 });
 
+// AIROOM-PATCH(provider-system-prompt-file): required prompt input for plugin sessions.
 export const ProviderOverrideSchema = z.object({
+  // AIROOM-PATCH(provider-system-prompt-file): absolute paths avoid daemon-cwd ambiguity.
+  systemPromptFile: z
+    .string()
+    .regex(/^(?:\/|[A-Za-z]:[\\/])/)
+    .optional(),
   extends: z.string().optional(),
   label: z.string().optional(),
   description: z.string().optional(),

@@ -859,6 +859,23 @@ longer fails preparation) are adapted in place.
 Retire when upstream lets a custom provider extend a registered plugin with these rules and
 these tests pass without the patch.
 
+## provider-system-prompt-file
+
+Plugin provider entries accept an absolute `systemPromptFile`. Every session open
+reads the UTF-8 file after connecting the launcher, so a launcher may regenerate
+its role composition before the read. Its complete body follows the agent, daemon
+and plugin prompts through the existing system-prompt transport. Missing,
+unreadable or whitespace-only files refuse the session before `session.open` is
+sent. Reads are per open, including resume and replay; an established session
+keeps its prompt until another open. Derivatives inherit the base path unless
+they name their own. Built-in providers do not consume this plugin input.
+
+Carry the schema, runtime-setting merge and `ProviderRuntime.openSession` read
+together. Coverage is the prompt-file row in `plugin-provider.test.ts`, run with
+`vt src/server/agent/plugin-provider.test.ts` from `packages/server`.
+Retire when upstream supplies file-backed per-provider prompts with these
+failure and refresh semantics and the row passes without this patch.
+
 ## Sync procedure
 
 Derive the patch-owned files, check what upstream changed in them, dry-run the merge, then

@@ -283,8 +283,14 @@ function getProviderClientFactory(provider: string): ProviderClientFactory {
   return factory;
 }
 
+// AIROOM-PATCH(provider-system-prompt-file): preserve the file input through provider overrides.
 function toRuntimeSettings(override?: ProviderOverride): ProviderRuntimeSettings | undefined {
-  if (!override?.command && !override?.env && !override?.disallowedTools) {
+  if (
+    !override?.command &&
+    !override?.env &&
+    !override?.disallowedTools &&
+    !override?.systemPromptFile
+  ) {
     return undefined;
   }
 
@@ -297,9 +303,12 @@ function toRuntimeSettings(override?: ProviderOverride): ProviderRuntimeSettings
       : undefined,
     env: override.env,
     disallowedTools: override.disallowedTools,
+    // AIROOM-PATCH(provider-system-prompt-file)
+    systemPromptFile: override.systemPromptFile,
   };
 }
 
+// AIROOM-PATCH(provider-system-prompt-file): derivatives retain their own prompt path.
 function mergeRuntimeSettings(
   base: ProviderRuntimeSettings | undefined,
   override: ProviderRuntimeSettings | undefined,
@@ -310,6 +319,8 @@ function mergeRuntimeSettings(
 
   return {
     command: override?.command ?? base?.command,
+    // AIROOM-PATCH(provider-system-prompt-file)
+    systemPromptFile: { ...base, ...override }.systemPromptFile,
     env:
       base?.env || override?.env
         ? {

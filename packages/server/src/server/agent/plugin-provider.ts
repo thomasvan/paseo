@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+// AIROOM-PATCH(provider-system-prompt-file): required session prompt input.
+import { stat, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { PluginSessionHistory } from "./plugin-session-history.js";
 import { resolve as resolvePath } from "node:path";
@@ -433,11 +434,25 @@ class ProviderRuntime {
     return () => this.sessionListeners.delete(listener);
   }
 
+  // AIROOM-PATCH(provider-system-prompt-file): the launcher renders before the read.
   async openSession(input: OpenProviderSessionInput): Promise<ProviderRuntimeSession> {
     if (this.sessions.has(input.sessionId)) {
       throw new Error(`Provider session already exists: ${input.sessionId}`);
     }
     const connection = await this.getConnection();
+    // AIROOM-PATCH(provider-system-prompt-file): refuse without the complete required law.
+    const promptFile = this.runtimeSettings?.systemPromptFile;
+    if (promptFile) {
+      const body = await readFile(promptFile, "utf8");
+      if (!body.trim()) throw new Error(`Provider system prompt file is empty: ${promptFile}`);
+      input = {
+        ...input,
+        config: {
+          ...input.config,
+          systemPrompt: combineSystemPrompts(input.config.systemPrompt, body),
+        },
+      };
+    }
     if (input.config.toolPolicy && !connection.capabilities.includes("permission.tool_policy")) {
       throw new ToolPolicyUnsupportedError(
         this.registration.id,
