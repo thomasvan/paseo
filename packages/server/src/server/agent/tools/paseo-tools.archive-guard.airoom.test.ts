@@ -141,10 +141,14 @@ class GuardStorage extends AgentStorage {
   }
 
   override async applySnapshot(...args: Parameters<AgentStorage["applySnapshot"]>) {
+    const gate = this.snapshotGate;
+    this.snapshotGate = null;
+    if (gate) {
+      this.snapshotReached.resolve();
+      await gate;
+    }
     if (this.failNextSnapshot) {
       this.failNextSnapshot = false;
-      this.snapshotReached.resolve();
-      await this.snapshotGate;
       throw new Error("No space left on device");
     }
     return super.applySnapshot(...args);
@@ -426,6 +430,29 @@ describe("archive_agent from an agent", () => {
 
     await expect(archive()).resolves.toMatchObject({ structuredContent: { success: true } });
     expect(await h.isArchived(target.id)).toBe(true);
+  });
+
+  test("the check reads the target when its lane entry runs, not when the call arrives", async () => {
+    const h = await createHarness();
+    const { target, read, archive } = await callerAndTarget(h);
+    await read();
+    const gate = Promise.withResolvers<void>();
+    h.storage.snapshotReached = Promise.withResolvers<void>();
+    h.storage.snapshotGate = gate.promise;
+    const entered = vi.spyOn(h.manager, "archiveAgentGuarded");
+
+    const write = h.manager.updateAgentMetadata(target.id, { title: "holds the lane" });
+    await h.storage.snapshotReached.promise;
+    const guarded = archive();
+    await vi.waitFor(() => expect(entered).toHaveBeenCalled());
+    target.session.holdTurns = true;
+    void h.prompt(target.id, "started while the archive queued").catch(() => undefined);
+    await vi.waitFor(() => expect(h.manager.getAgent(target.id)?.lifecycle).toBe("running"));
+    gate.resolve();
+    await write;
+
+    await expect(guarded).rejects.toThrow("it is running a turn");
+    expect(h.manager.getAgent(target.id)?.lifecycle).toBe("running");
   });
 
   test("queued behind an unguarded archive it runs its own check, not the other's result", async () => {
