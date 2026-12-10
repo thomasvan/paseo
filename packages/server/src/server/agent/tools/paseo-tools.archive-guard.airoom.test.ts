@@ -270,6 +270,7 @@ describe("archive_agent from an agent", () => {
   // Each row leaves exactly one reason standing, so the refusal names it and only it.
   test.each([
     {
+      case: "a running turn",
       reason: "it is running a turn",
       arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
         t.session.holdTurns = true;
@@ -278,6 +279,7 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "an initializing session",
       reason: "it is initializing",
       arrange: async (h: Harness, t: { id: string }) => {
         // Registration runs inside the lane; the state is set as a reload mid-way would leave it.
@@ -287,6 +289,7 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "a pending permission",
       reason: "it has 1 pending permission request(s)",
       arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
         t.session.requestPermission("perm-1");
@@ -294,12 +297,14 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "a queued message",
       reason: "it has queued messages",
       arrange: async (h: Harness, t: { id: string }) => {
         h.queued.add(t.id);
       },
     },
     {
+      case: "background work",
       reason: "it has background work: watch logs",
       arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
         t.session.push({
@@ -311,6 +316,7 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "a running provider subagent",
       reason: "it has 1 running provider subagent(s)",
       arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
         t.session.push({
@@ -324,19 +330,21 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "a child in its workspace",
       reason: "it has unarchived children",
       arrange: async (h: Harness, t: { id: string }) => {
         await h.createAgent("ws-a", { parent: t.id });
       },
     },
     {
+      case: "a child in another workspace",
       reason: "it has unarchived children",
       arrange: async (h: Harness, t: { id: string }) => {
         await h.addWorkspace({ workspaceId: "ws-other" });
         await h.createAgent("ws-other", { parent: t.id });
       },
     },
-  ])("refuses when $reason, and changes nothing", async ({ reason, arrange }) => {
+  ])("refuses a target with $case, naming it, and changes nothing", async ({ reason, arrange }) => {
     const h = await createHarness();
     const { target, read, archive } = await callerAndTarget(h);
     await arrange(h, target);
@@ -366,10 +374,12 @@ describe("archive_agent from an agent", () => {
 
   test.each([
     {
+      case: "no read by the caller",
       reason: "you have not read it with get_agent_activity",
       act: async () => undefined,
     },
     {
+      case: "a turn since the read",
       reason: "its activity changed since your last get_agent_activity",
       act: async (h: Harness, targetId: string, read: () => Promise<unknown>) => {
         await read();
@@ -377,6 +387,7 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "a rewind since the read",
       reason: "its activity changed since your last get_agent_activity",
       act: async (h: Harness, targetId: string, read: () => Promise<unknown>) => {
         await h.prompt(targetId, "B");
@@ -384,7 +395,7 @@ describe("archive_agent from an agent", () => {
         await h.manager.rewind(targetId, "B", "conversation");
       },
     },
-  ])("refuses when $reason", async ({ reason, act }) => {
+  ])("refuses a target with $case", async ({ reason, act }) => {
     const h = await createHarness();
     const { target, read, archive } = await callerAndTarget(h);
     await h.prompt(target.id, "A");
