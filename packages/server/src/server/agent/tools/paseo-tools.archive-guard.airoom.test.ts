@@ -35,6 +35,7 @@ class GuardSession extends FakeRewindSession {
   private readonly listeners = new Set<(event: AgentStreamEvent) => void>();
   private readonly permissions = new Map<string, AgentPermissionRequest>();
   private closeGate: Promise<void> | null = null;
+  failClose = false;
   closeStarted = Promise.withResolvers<void>();
   turnsStarted = 0;
 
@@ -82,6 +83,7 @@ class GuardSession extends FakeRewindSession {
   override async close(): Promise<void> {
     this.closeStarted.resolve();
     await this.closeGate;
+    if (this.failClose) throw new Error("session would not close");
   }
 }
 
@@ -113,7 +115,7 @@ class GuardClient implements AgentClient {
 
 /** Real storage whose reads and writes a row can fail or hold. */
 class GuardStorage extends AgentStorage {
-  failListByWorkspace = false;
+  listFailures = 0;
   listGate: Promise<void> | null = null;
   listReached = Promise.withResolvers<void>();
   failNextSnapshot = false;
@@ -129,7 +131,10 @@ class GuardStorage extends AgentStorage {
   }
 
   override async listByWorkspace(workspaceId: string): Promise<StoredAgentRecord[]> {
-    if (this.failListByWorkspace) throw new Error("agent list unreadable");
+    if (this.listFailures > 0) {
+      this.listFailures -= 1;
+      throw new Error("agent list unreadable");
+    }
     this.listReached.resolve();
     await this.listGate;
     return super.listByWorkspace(workspaceId);
@@ -509,15 +514,32 @@ describe("archive_workspace from an agent", () => {
     expect(h.archivedWorkspaces).toEqual([]);
   });
 
-  test("refuses when the agent list cannot be read", async () => {
+  test("refuses when the agent list cannot be read, even once", async () => {
     const h = await createHarness();
     await h.addWorkspace({ workspaceId: "ws-caller" });
     await h.addWorkspace({ workspaceId: "ws-b" });
     const caller = await h.createAgent("ws-caller");
-    h.storage.failListByWorkspace = true;
+    const stored = await h.createAgent("ws-b", { parent: caller.id });
+    await h.manager.closeAgent(stored.id);
+    h.storage.listFailures = 1;
 
     await expect(h.tool(caller.id, "archive_workspace", { workspaceId: "ws-b" })).rejects.toThrow(
       "agent list unreadable",
+    );
+    expect(h.archivedWorkspaces).toEqual([]);
+    expect(await h.isArchived(stored.id)).toBe(false);
+  });
+
+  test("stops before the workspace record when an agent archive fails", async () => {
+    const h = await createHarness();
+    await h.addWorkspace({ workspaceId: "ws-caller" });
+    await h.addWorkspace({ workspaceId: "ws-b" });
+    const caller = await h.createAgent("ws-caller");
+    const internal = await h.createAgent("ws-b", { internal: true });
+    internal.session.failClose = true;
+
+    await expect(h.tool(caller.id, "archive_workspace", { workspaceId: "ws-b" })).rejects.toThrow(
+      "session would not close",
     );
     expect(h.archivedWorkspaces).toEqual([]);
   });
