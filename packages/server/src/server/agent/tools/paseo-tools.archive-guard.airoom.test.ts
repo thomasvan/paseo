@@ -494,10 +494,13 @@ describe("archive_agent from an agent", () => {
     const h = await createHarness();
     const { target, read, archive } = await callerAndTarget(h);
     await read();
-    const release = target.session.holdClose();
+    const gate = Promise.withResolvers<void>();
+    h.storage.snapshotReached = Promise.withResolvers<void>();
+    h.storage.snapshotGate = gate.promise;
 
+    // The archive holds the lane before it marks the record, so the prompt reads it unarchived.
     const archived = archive();
-    await target.session.closeStarted.promise;
+    await h.storage.snapshotReached.promise;
     const sent = sendPreparedPromptToAgent({
       agentManager: h.manager,
       agentStorage: h.storage,
@@ -506,10 +509,10 @@ describe("archive_agent from an agent", () => {
       unarchive: false,
       logger,
     });
-    release();
+    gate.resolve();
 
     await expect(archived).resolves.toMatchObject({ structuredContent: { success: true } });
-    await sent;
+    await expect(sent).resolves.toMatchObject({ disposition: "turn_started" });
     expect(await h.isArchived(target.id)).toBe(true);
     expect(target.session.turnsStarted).toBe(0);
     expect(h.manager.getAgent(target.id)).toBeNull();
@@ -666,11 +669,10 @@ describe("archive_workspace from an agent", () => {
     await h.tool(caller.id, "get_agent_activity", { agentId: seat.id });
     await h.tool(caller.id, "archive_agent", { agentId: seat.id });
 
-    const result = await h.tool(caller.id, "archive_workspace", { workspaceId: "ws-wt" });
-
-    expect(result.structuredContent).toMatchObject({
-      workspaceId: "ws-wt",
-      removedDirectory: false,
+    await expect(
+      h.tool(caller.id, "archive_workspace", { workspaceId: "ws-wt" }),
+    ).resolves.toMatchObject({
+      structuredContent: { workspaceId: "ws-wt", removedDirectory: false },
     });
     expect(existsSync(join(worktree, "uncommitted.txt"))).toBe(true);
   });
@@ -687,8 +689,14 @@ describe("unguarded archives", () => {
     void h.prompt(target.id, "long").catch(() => undefined);
     await vi.waitFor(() => expect(h.manager.getAgent(target.id)?.lifecycle).toBe("running"));
 
-    await h.tool(undefined, "archive_agent", { agentId: target.id });
-    await h.tool(undefined, "archive_workspace", { workspaceId: "ws-b" });
+    await expect(h.tool(undefined, "archive_agent", { agentId: target.id })).resolves.toMatchObject(
+      {
+        structuredContent: { success: true },
+      },
+    );
+    await expect(
+      h.tool(undefined, "archive_workspace", { workspaceId: "ws-b" }),
+    ).resolves.toMatchObject({ structuredContent: { workspaceId: "ws-b" } });
 
     expect(await h.isArchived(target.id)).toBe(true);
     expect(await h.isArchived(seat.id)).toBe(true);
