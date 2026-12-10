@@ -168,6 +168,14 @@ import {
 } from "./background-work/index.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { buildSessionConfig, extractAttention } from "../persistence-hooks.js";
+// AIROOM-PATCH(archive-guard)
+import {
+  AgentArchiveRefusedError,
+  WorkspaceAdmissionRefusedError,
+  activityReadKey,
+  formatActivityRevision,
+  type AgentArchiveGuard,
+} from "./archive-guard.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 15_000;
@@ -1272,6 +1280,13 @@ export class AgentManager {
     { token: string; promise: Promise<void>; resolve: () => void; onRelease?: () => void }
   >();
   private readonly lifecycleMutationTails = new Map<string, LifecycleMutationTail>();
+  // AIROOM-PATCH(archive-guard): each caller's last read revision of a target, in memory only.
+  private readonly activityReads = new Map<string, string>();
+  // AIROOM-PATCH(archive-guard): a guarded workspace archive's hold, and the admissions under way.
+  private readonly workspaceAdmissions = new Map<
+    string,
+    { holds: number; inFlight: Set<Promise<unknown>> }
+  >();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly pendingSubmittedPrompts = new Map<
     string,
@@ -2066,9 +2081,12 @@ export class AgentManager {
     options: CreateAgentOptions,
   ): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
-    return this.trackAgentRegistrationOperation(
-      this.runLifecycleMutation(resolvedAgentId, () =>
-        this.createAgentInternal(config, resolvedAgentId, options),
+    // AIROOM-PATCH(archive-guard): creation into a workspace is admitted until it registers.
+    return this.admitToWorkspace(config.internal ? undefined : options.workspaceId, () =>
+      this.trackAgentRegistrationOperation(
+        this.runLifecycleMutation(resolvedAgentId, () =>
+          this.createAgentInternal(config, resolvedAgentId, options),
+        ),
       ),
     );
   }
@@ -3517,6 +3535,152 @@ export class AgentManager {
     });
   }
 
+  /**
+   * AIROOM-PATCH(archive-guard): an agent-scoped archive. It reads the target and archives it in
+   * one lane entry of its own, so nothing that waits on the lane starts between the check and the
+   * close. The entry registers nothing for coalescing: no other archive takes its refusal, and it
+   * never takes another archive's result unchecked. A target already archived answers as today.
+   */
+  async archiveAgentGuarded(
+    agentId: string,
+    guard: AgentArchiveGuard,
+  ): Promise<{ archivedAt: string }> {
+    return this.enqueueLifecycleMutation(agentId, async () => {
+      const stored = await this.registry?.get(agentId);
+      if (!stored?.archivedAt && (stored || this.agents.has(agentId))) {
+        const reasons = await this.archiveRefusals(agentId, guard);
+        if (reasons.length > 0) throw new AgentArchiveRefusedError(agentId, reasons);
+      }
+      if (this.getAgent(agentId)) {
+        await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
+      }
+      return this.archiveAgentUnlocked(agentId);
+    }).result;
+  }
+
+  // AIROOM-PATCH(archive-guard): every reason that holds, each read now. A failed read throws.
+  private async archiveRefusals(agentId: string, guard: AgentArchiveGuard): Promise<string[]> {
+    const reasons = this.liveWorkRefusals(agentId, guard);
+    const children = await this.unarchivedChildren(agentId);
+    if (children.length > 0) reasons.push(`it has unarchived children: ${children.join(", ")}`);
+    const read = this.activityReads.get(activityReadKey(guard.callerAgentId, agentId));
+    if (read === undefined) {
+      reasons.push("you have not read it with get_agent_activity");
+    } else if (read !== (await this.readActivityRevision(agentId))) {
+      reasons.push("its activity changed since your last get_agent_activity");
+    }
+    return reasons;
+  }
+
+  // AIROOM-PATCH(archive-guard): the turn, permissions, queue and provider work an archive drops.
+  private liveWorkRefusals(agentId: string, guard: AgentArchiveGuard): string[] {
+    const reasons: string[] = [];
+    const agent = this.agents.get(agentId);
+    if (agent?.lifecycle === "initializing") reasons.push("it is initializing");
+    else if (this.hasInFlightRun(agentId)) reasons.push("it is running a turn");
+    const permissions = agent?.pendingPermissions.size ?? 0;
+    if (permissions > 0) reasons.push(`it has ${permissions} pending permission request(s)`);
+    if (guard.hasQueuedMessage(agentId)) reasons.push("it has queued messages");
+    const work = this.backgroundWork
+      .list(agentId)
+      .filter((item) => !isDaemonBackgroundWorkItem(item));
+    if (work.length > 0) {
+      reasons.push(`it has background work: ${work.map((item) => item.description).join(", ")}`);
+    }
+    const subagents = this.runningProviderSubagents.get(agentId)?.size ?? 0;
+    if (subagents > 0) reasons.push(`it has ${subagents} running provider subagent(s)`);
+    return reasons;
+  }
+
+  /**
+   * AIROOM-PATCH(archive-guard): each non-internal child not archived, in any workspace, from the
+   * registry and the live map, named with its state.
+   */
+  private async unarchivedChildren(agentId: string): Promise<string[]> {
+    const children = new Map<string, string>();
+    for (const record of (await this.registry?.listActive()) ?? []) {
+      if (record.archivedAt || record.internal) continue;
+      if (record.labels?.[PARENT_AGENT_ID_LABEL] !== agentId) continue;
+      children.set(record.id, this.agents.get(record.id)?.lifecycle ?? "stored");
+    }
+    for (const child of this.agents.values()) {
+      if (child.internal || children.has(child.id)) continue;
+      if (getParentAgentIdFromLabels(child.labels) !== agentId) continue;
+      if ((await this.registry?.get(child.id))?.archivedAt) continue;
+      children.set(child.id, child.lifecycle);
+    }
+    return Array.from(children, ([id, state]) => `${id} (${state})`);
+  }
+
+  // AIROOM-PATCH(archive-guard): the head as it is now; never loads the agent.
+  async readActivityRevision(agentId: string): Promise<string> {
+    return formatActivityRevision(await this.timeline.describe({ agentId }));
+  }
+
+  // AIROOM-PATCH(archive-guard)
+  recordActivityRead(callerAgentId: string, agentId: string, revision: string): void {
+    this.activityReads.set(activityReadKey(callerAgentId, agentId), revision);
+  }
+
+  /**
+   * AIROOM-PATCH(archive-guard): refuse new admissions into the workspace, then wait for those
+   * already under way, so a check after this sees every agent they bring. Returns the release.
+   */
+  async holdWorkspaceAdmissions(workspaceId: string): Promise<() => void> {
+    const entry = this.workspaceAdmissionEntry(workspaceId);
+    entry.holds += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      entry.holds -= 1;
+      this.pruneWorkspaceAdmissions(workspaceId, entry);
+    };
+    await Promise.allSettled(entry.inFlight);
+    return release;
+  }
+
+  // AIROOM-PATCH(archive-guard): an admission meeting a hold is refused, not queued.
+  private async admitToWorkspace<T>(
+    workspaceId: string | null | undefined,
+    admit: () => Promise<T>,
+  ): Promise<T> {
+    if (!workspaceId) return admit();
+    const entry = this.workspaceAdmissionEntry(workspaceId);
+    if (entry.holds > 0) {
+      this.pruneWorkspaceAdmissions(workspaceId, entry);
+      throw new WorkspaceAdmissionRefusedError(workspaceId);
+    }
+    const admission = admit();
+    entry.inFlight.add(admission);
+    try {
+      return await admission;
+    } finally {
+      entry.inFlight.delete(admission);
+      this.pruneWorkspaceAdmissions(workspaceId, entry);
+    }
+  }
+
+  // AIROOM-PATCH(archive-guard)
+  private workspaceAdmissionEntry(workspaceId: string) {
+    let entry = this.workspaceAdmissions.get(workspaceId);
+    if (!entry) {
+      entry = { holds: 0, inFlight: new Set() };
+      this.workspaceAdmissions.set(workspaceId, entry);
+    }
+    return entry;
+  }
+
+  // AIROOM-PATCH(archive-guard)
+  private pruneWorkspaceAdmissions(
+    workspaceId: string,
+    entry: { holds: number; inFlight: Set<Promise<unknown>> },
+  ): void {
+    if (entry.holds === 0 && entry.inFlight.size === 0) {
+      this.workspaceAdmissions.delete(workspaceId);
+    }
+  }
+
   private async runAgentArchive(
     agentId: string,
     requestedArchivedAt: string | undefined,
@@ -4295,9 +4459,17 @@ export class AgentManager {
     agentId: string,
     updates?: { workspaceId?: string; labels?: AgentLabelPatch },
   ): Promise<boolean> {
-    return this.runLifecycleMutation(agentId, () =>
-      this.unarchiveSnapshotUnlocked(agentId, updates),
-    );
+    // AIROOM-PATCH(archive-guard): restoring an agent is an admission into its workspace.
+    return this.runLifecycleMutation(agentId, async () => {
+      const record = await this.registry?.get(agentId);
+      const workspaceId =
+        record?.archivedAt && !record.internal
+          ? (updates?.workspaceId ?? record.workspaceId)
+          : null;
+      return this.admitToWorkspace(workspaceId, () =>
+        this.unarchiveSnapshotUnlocked(agentId, updates),
+      );
+    });
   }
 
   private async unarchiveSnapshotUnlocked(
@@ -4885,12 +5057,23 @@ export class AgentManager {
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
     await this.waitForAgentClose(agentId);
+    // AIROOM-PATCH(archive-guard): a prompt that waited on the lane reads the record again, and
+    // never loads or runs an agent archived while it waited.
+    await this.refuseArchivedPrompt(agentId);
     await ensureAgentLoaded(agentId, {
       agentManager: this,
       agentStorage: this.requireRegistry(),
       logger: this.logger,
     });
+    await this.refuseArchivedPrompt(agentId);
     yield* this.streamAgent(agentId, prompt, options, promptStart);
+  }
+
+  // AIROOM-PATCH(archive-guard)
+  private async refuseArchivedPrompt(agentId: string): Promise<void> {
+    if ((await this.registry?.get(agentId))?.archivedAt) {
+      throw new Error(`Agent is archived: ${agentId}`);
+    }
   }
 
   streamAgent(

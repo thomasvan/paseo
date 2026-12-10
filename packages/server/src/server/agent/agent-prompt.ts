@@ -520,6 +520,9 @@ export async function sendPreparedPromptToAgent(
 ): Promise<PromptDispatchResult> {
   const unarchive = params.unarchive ?? true;
 
+  // AIROOM-PATCH(archive-guard): the record is read after the lane's barrier, so an archive
+  // that ran while this prompt waited sends it down the archived-agent path below.
+  await params.agentManager.waitForAgentClose(params.agentId);
   const record = await params.agentStorage.get(params.agentId);
   let archivedAtToRestore: string | null = null;
   if (record?.archivedAt) {
@@ -544,6 +547,10 @@ export async function sendPreparedPromptToAgent(
       await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
     }
     throw error;
+  }
+  // AIROOM-PATCH(archive-guard): an archive that took the lane after the read above refuses it.
+  if ((await params.agentStorage.get(params.agentId))?.archivedAt) {
+    throw new Error(`Agent is archived: ${params.agentId}`);
   }
 
   if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {

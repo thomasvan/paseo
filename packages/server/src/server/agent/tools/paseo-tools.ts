@@ -1752,6 +1752,8 @@ function createToolCatalog(
         {
           requestId: "mcp:archive_workspace",
           force,
+          // AIROOM-PATCH(archive-guard): an agent's archive refuses while any agent lives there.
+          guarded: Boolean(callerAgentId),
           scope: { kind: "workspace", workspaceId: workspace.workspaceId },
         },
       );
@@ -2437,6 +2439,14 @@ function createToolCatalog(
       },
     },
     async ({ agentId }) => {
+      // AIROOM-PATCH(archive-guard): an agent's archive refuses on live work; see archive-guard.ts.
+      if (callerAgentId) {
+        await agentManager.archiveAgentGuarded(agentId, {
+          callerAgentId,
+          hasQueuedMessage: (id) => agentMessages().hasPending(id),
+        });
+        return { content: [], structuredContent: ensureValidJson({ success: true }) };
+      }
       await archiveAgentCommand(
         {
           agentManager,
@@ -3536,7 +3546,11 @@ function createToolCatalog(
         agentStorage,
         logger: childLogger,
       });
+      // AIROOM-PATCH(archive-guard): the head before the fetch, so a commit during it counts.
+      const revision = callerAgentId ? await agentManager.readActivityRevision(agentId) : null;
       const timeline = await agentManager.getTimeline(agentId);
+      if (callerAgentId && revision)
+        agentManager.recordActivityRead(callerAgentId, agentId, revision);
       const currentModeId =
         source.kind === "live"
           ? (agentManager.getAgent(agentId) ?? source.agent).currentModeId

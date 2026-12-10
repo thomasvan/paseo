@@ -33,6 +33,8 @@ import {
 } from "./workspace-automation-gate.js";
 import type { PluginWorktreeManagerRuntime } from "./plugins/runtime.js";
 import type { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
+// AIROOM-PATCH(archive-guard)
+import { WorkspaceArchiveRefusedError } from "./agent/archive-guard.js";
 
 export type ActiveWorkspaceRef = Pick<
   PersistedWorkspaceRecord,
@@ -50,7 +52,9 @@ export interface ArchiveDependencies {
   workspaceArchiveOperations?: Pick<WorkspaceArchiveOperations, "withCheckout">;
   github: ForgeService;
   workspaceGitService: Pick<WorkspaceGitService, "getSnapshot" | "invalidateWorktrees">;
-  agentManager: Pick<AgentManager, "listAgents" | "getAgent" | "archiveAgent" | "archiveSnapshot">;
+  // AIROOM-PATCH(archive-guard): a guarded archive also holds the workspace's admissions.
+  agentManager: Pick<AgentManager, "listAgents" | "getAgent" | "archiveAgent" | "archiveSnapshot"> &
+    Partial<Pick<AgentManager, "holdWorkspaceAdmissions">>;
   agentStorage: Pick<AgentStorage, "listByWorkspace">;
   // Resolves the worktree at a path to its workspaceId for archive-by-path. The
   // path uniquely identifies a worktree workspace; this is a directory lookup for
@@ -97,6 +101,9 @@ export interface ArchiveByScopeRequest {
   scope: ArchiveScope;
   force?: boolean;
   requestId: string;
+  // AIROOM-PATCH(archive-guard): an agent's archive. It refuses while a non-internal agent of the
+  // workspace is unarchived, and fails closed on a failed agent list or agent archive.
+  guarded?: boolean;
   // Aborting cancels the archive at its next checkpoint. Removing the worktree directory is the
   // point of no return: once it starts the archive completes.
   signal?: AbortSignal;
@@ -220,7 +227,8 @@ async function archiveByScopeWithPriority(
       const { archivedAgents, archivedWorkspaceIds } = await archiveTargetRecords(
         dependencies,
         targetWorkspaceIds,
-        { requestId: request.requestId, checkpoint, archivedAt },
+        // AIROOM-PATCH(archive-guard)
+        { requestId: request.requestId, checkpoint, archivedAt, failClosed: request.guarded },
       );
       checkpoint();
 
@@ -263,13 +271,56 @@ async function archiveByScopeWithPriority(
     }
   };
 
+  // AIROOM-PATCH(archive-guard): the guarded check runs where the archive runs, behind any
+  // archive of the same checkout, and never joins another caller's archive.
+  const run = request.guarded
+    ? () => runGuardedArchive(dependencies, request.scope, runArchive)
+    : runArchive;
   const checkoutPath = dependencies.workspaceArchiveOperations
     ? await resolveArchiveCheckoutPath(dependencies, request.scope)
     : null;
   if (dependencies.workspaceArchiveOperations && checkoutPath) {
-    return dependencies.workspaceArchiveOperations.withCheckout(checkoutPath, runArchive);
+    return dependencies.workspaceArchiveOperations.withCheckout(checkoutPath, run);
   }
-  return runArchive();
+  return run();
+}
+
+/**
+ * AIROOM-PATCH(archive-guard): hold the workspace's admissions, refuse while any non-internal
+ * agent of it is unarchived, and run the archive under the hold. A refusal touches nothing.
+ */
+async function runGuardedArchive(
+  dependencies: ArchiveDependencies,
+  scope: ArchiveScope,
+  runArchive: () => Promise<ArchiveResult>,
+): Promise<ArchiveResult> {
+  if (scope.kind !== "workspace") throw new Error("A guarded archive names one workspace");
+  const hold = dependencies.agentManager.holdWorkspaceAdmissions;
+  if (!hold) throw new Error("A guarded archive needs the workspace admission hold");
+  const release = await hold.call(dependencies.agentManager, scope.workspaceId);
+  try {
+    const stored = await dependencies.agentStorage.listByWorkspace(scope.workspaceId);
+    const records = new Map(stored.map((record) => [record.id, record]));
+    const unarchived = new Map<string, string>();
+    for (const record of stored) {
+      if (record.archivedAt || record.internal) continue;
+      unarchived.set(record.id, record.title ?? "untitled");
+    }
+    for (const agent of dependencies.agentManager.listAgents({ includeInternal: true })) {
+      if (agent.internal || agent.workspaceId !== scope.workspaceId) continue;
+      if (records.get(agent.id)?.archivedAt) continue;
+      unarchived.set(agent.id, `${agent.config.title ?? "untitled"}, ${agent.lifecycle}`);
+    }
+    if (unarchived.size > 0) {
+      throw new WorkspaceArchiveRefusedError(
+        scope.workspaceId,
+        Array.from(unarchived, ([id, detail]) => `${id} (${detail})`),
+      );
+    }
+    return await runArchive();
+  } finally {
+    release();
+  }
 }
 
 async function resolveArchiveCheckoutPath(
@@ -508,6 +559,8 @@ async function archiveTargetRecords(
     requestId: string;
     checkpoint: () => void;
     archivedAt: string;
+    // AIROOM-PATCH(archive-guard)
+    failClosed?: boolean;
   },
 ): Promise<{ archivedAgents: Set<string>; archivedWorkspaceIds: string[] }> {
   const archivedAgents = new Set<string>();
@@ -519,6 +572,8 @@ async function archiveTargetRecords(
         dependencies,
         workspaceId,
         options.archivedAt,
+        // AIROOM-PATCH(archive-guard)
+        { failClosed: options.failClosed },
       );
       // Agents and terminals are down, the record is not: an abort here leaves the workspace
       // listed, and cancellation restores agents carrying this operation stamp.
@@ -534,7 +589,8 @@ async function archiveTargetRecords(
       for (const agentId of result.value.agents) {
         archivedAgents.add(agentId);
       }
-    } else if (result.reason instanceof WorkspaceArchiveCanceledError) {
+      // AIROOM-PATCH(archive-guard): a guarded archive stops on a failed teardown.
+    } else if (result.reason instanceof WorkspaceArchiveCanceledError || options.failClosed) {
       throw result.reason;
     } else {
       dependencies.sessionLogger?.warn(
@@ -747,6 +803,8 @@ export async function archiveWorkspaceContents(
   dependencies: ArchiveWorkspaceContentsDependencies,
   workspaceId: string,
   archivedAt = new Date().toISOString(),
+  // AIROOM-PATCH(archive-guard): a failed agent list or agent archive throws instead of logging.
+  options: { failClosed?: boolean } = {},
 ): Promise<Set<string>> {
   const archivedAgents = new Set<string>();
 
@@ -761,6 +819,8 @@ export async function archiveWorkspaceContents(
   try {
     storedRecords = await dependencies.agentStorage.listByWorkspace(workspaceId);
   } catch (error) {
+    // AIROOM-PATCH(archive-guard)
+    if (options.failClosed) throw error;
     dependencies.sessionLogger?.warn(
       { err: error, workspaceId },
       "Failed to list stored agents during workspace archive; continuing",
@@ -790,6 +850,8 @@ export async function archiveWorkspaceContents(
 
   for (const [index, result] of agentResults.entries()) {
     const agentId = agentIdsToArchive[index]!;
+    // AIROOM-PATCH(archive-guard)
+    if (result.status === "rejected" && options.failClosed) throw result.reason;
     if (result.status === "rejected") {
       dependencies.sessionLogger?.warn(
         { err: result.reason, workspaceId, agentId },

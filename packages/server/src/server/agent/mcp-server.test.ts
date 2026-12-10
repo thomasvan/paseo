@@ -283,6 +283,8 @@ function buildAgentManagerSpies() {
     getPluginTools: () => [],
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
     reloadStalePluginSession: async () => {},
+    // AIROOM-PATCH(archive-guard): a prompt waits on the agent's lifecycle lane before its read.
+    waitForAgentClose: async () => {},
     hasInFlightRun: vi.fn().mockReturnValue(false),
     canSteer: vi.fn().mockReturnValue(false),
     hasPendingPermissions: () => false,
