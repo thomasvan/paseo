@@ -888,30 +888,34 @@ websocket requests (the app, `paseo archive`, `paseo workspace archive`) and the
 archives are unguarded. A refusal is a tool error naming every reason that holds, and changes
 nothing. There is no bypass flag; `force` keeps its meaning, a dirty tree's deletion only.
 
-- **`archive_agent`** (`AgentManager.archiveAgentGuarded`) refuses when the target is running a
-  turn or initializing, has a pending permission, a queued message (`AgentMessageDelivery.hasPending`;
-  a `held` inbox does not count), provider background work other than the daemon's own items, a
-  running provider subagent, or an unarchived non-internal child in any workspace; or when its
-  activity revision is not the one the caller's last `get_agent_activity` of it recorded. The
-  revision is the timeline head `epoch:seq:retirementCount` (`none` without history), so a commit,
-  a rewind and an epoch change all count. `get_agent_activity` reads it after `loadAgentHistory`
-  and before the timeline fetch, so a commit during the read counts and a history imported by the
-  load does not. Reads are kept in memory per caller and target: a restart forgets them, and the
-  guard refuses until the caller reads again.
+- **`archive_agent`** (`AgentManager.archiveAgentGuarded`) refuses when the target is running a turn
+  or initializing, has a pending permission, a queued message (`AgentMessageDelivery.hasPending`; a
+  `held` inbox does not count), provider background work other than the daemon's own items, a
+  pending wakeup with no such work (`hasPendingWakeup`: a queued steer, an undelivered task
+  notification, a one-shot wakeup), a running provider subagent, or an unarchived non-internal child
+  in any workspace; or when its activity revision is not the one the caller's last
+  `get_agent_activity` of it recorded. The revision is the timeline head `epoch:seq:retirementCount`
+  (`none` without history), so a commit, a rewind and an epoch change all count.
+  `get_agent_activity` reads it after `loadAgentHistory` and before the timeline fetch, so a commit
+  during the read counts and a history imported by the load does not. Reads are kept in memory per
+  caller and target: a restart forgets them, and the guard refuses until the caller reads again.
 - **The lane.** The check and the archive run in one entry of the target's lifecycle lane that
-  registers nothing for coalescing, so an unguarded archive never takes its refusal and it never
-  takes an unguarded archive's result; queued behind an archive it finds the target archived and
-  answers as before. A prompt that waits on the lane reads the record after the wait
-  (`sendPreparedPromptToAgent` and `streamAfterRuntimeCollection`, each also after its load): an
-  archived agent takes the archived-agent path (unarchive, or decline) or the prompt is refused,
+  registers nothing for coalescing. Live work reaches a live agent without the lane (messages,
+  provider events, a stream), so for a live target the turn, permission, queue, background-work and
+  wakeup checks run inside the runtime close, after its session-event drain and with no await before
+  the session's close; the record is archived after the close. An unguarded archive never takes its
+  refusal and it never takes an unguarded archive's result; queued behind an archive it finds the
+  target archived and answers as before. A prompt that waits on the lane reads the record after the
+  wait (`sendPreparedPromptToAgent` and `streamAfterRuntimeCollection`, each also after its load):
+  an archived agent takes the archived-agent path (unarchive, or decline) or the prompt is refused,
   never loaded and run.
 - **`archive_workspace`** (`archiveByScope` with `guarded`) refuses while any non-internal agent of
   the workspace is unarchived, the caller included, naming each. It runs inside the checkout gate
   and never joins another caller's archive. It holds the workspace's admissions from before the
-  check to the end of the archive: agent creation into the workspace and unarchive of one of its
-  agents meet the hold and are refused, and the hold first waits for admissions under way. Under
-  the guard a failed agent list or agent archive throws instead of logging and continuing.
-  Internal agents neither count nor survive.
+  check to the end of the archive: agent creation or session import into the workspace and unarchive
+  of one of its agents meet the hold and are refused, and the hold first waits for admissions under
+  way. Under the guard a failed agent list or agent archive throws instead of logging and
+  continuing. Internal agents neither count nor survive.
 
 Carry it through a sync by keeping those rules where upstream's archive, prompt-admission and
 create paths now live. Coverage: `agent/tools/paseo-tools.archive-guard.airoom.test.ts` drives a
@@ -1077,7 +1081,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 ```
 122 wakeup-each
  49 plugin-provider-extends
- 39 archive-guard
+ 40 archive-guard
  31 codex-foreground-release
  16 provider-system-prompt-file
  16 interrupted-turn-tasks

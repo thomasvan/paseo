@@ -2368,8 +2368,11 @@ export class AgentManager {
     labels?: Record<string, string>;
   }): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(this.idFactory(), "importProviderSession");
-    return this.trackAgentRegistrationOperation(
-      this.launchAgent(resolvedAgentId, () => this.importAgentSession(input, resolvedAgentId)),
+    // AIROOM-PATCH(archive-guard): an import into a workspace is admitted until it registers.
+    return this.admitToWorkspace(input.workspaceId, () =>
+      this.trackAgentRegistrationOperation(
+        this.launchAgent(resolvedAgentId, () => this.importAgentSession(input, resolvedAgentId)),
+      ),
     );
   }
 
@@ -3538,8 +3541,11 @@ export class AgentManager {
   /**
    * AIROOM-PATCH(archive-guard): an agent-scoped archive. It reads the target and archives it in
    * one lane entry of its own, so nothing that waits on the lane starts between the check and the
-   * close. The entry registers nothing for coalescing: no other archive takes its refusal, and it
-   * never takes another archive's result unchecked. A target already archived answers as today.
+   * close. Live work reaches a live agent without the lane (messages, provider events, a stream),
+   * so its check runs inside the runtime close, with no await between it and the session's close;
+   * the record is archived after. The entry registers nothing for coalescing: no other archive
+   * takes its refusal, and it never takes another archive's result unchecked. A target already
+   * archived answers as today.
    */
   async archiveAgentGuarded(
     agentId: string,
@@ -3547,20 +3553,32 @@ export class AgentManager {
   ): Promise<{ archivedAt: string }> {
     return this.enqueueLifecycleMutation(agentId, async () => {
       const stored = await this.registry?.get(agentId);
+      const wasLive = this.agents.has(agentId);
       if (!stored?.archivedAt && (stored || this.agents.has(agentId))) {
-        const reasons = await this.archiveRefusals(agentId, guard);
+        let settled = await this.settledRefusals(agentId, guard);
+        const refusals = () => [...this.liveWorkRefusals(agentId, guard), ...settled];
+        const live = this.agents.get(agentId);
+        if (live && !live.internal) {
+          let reasons: string[] = [];
+          const closed = await this.closeAgentRuntime(agentId, () => {
+            reasons = refusals();
+            return reasons.length === 0;
+          });
+          if (!closed) throw new AgentArchiveRefusedError(agentId, reasons);
+          // The closed session adds nothing more; what it committed before closing counts.
+          settled = await this.settledRefusals(agentId, guard);
+        }
+        const reasons = refusals();
         if (reasons.length > 0) throw new AgentArchiveRefusedError(agentId, reasons);
       }
-      if (this.getAgent(agentId)) {
-        await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
-      }
+      if (wasLive) await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
       return this.archiveAgentUnlocked(agentId);
     }).result;
   }
 
-  // AIROOM-PATCH(archive-guard): every reason that holds, each read now. A failed read throws.
-  private async archiveRefusals(agentId: string, guard: AgentArchiveGuard): Promise<string[]> {
-    const reasons = this.liveWorkRefusals(agentId, guard);
+  // AIROOM-PATCH(archive-guard): the reasons only the lane changes. A failed read throws.
+  private async settledRefusals(agentId: string, guard: AgentArchiveGuard): Promise<string[]> {
+    const reasons: string[] = [];
     const children = await this.unarchivedChildren(agentId);
     if (children.length > 0) reasons.push(`it has unarchived children: ${children.join(", ")}`);
     const read = this.activityReads.get(activityReadKey(guard.callerAgentId, agentId));
@@ -3586,6 +3604,10 @@ export class AgentManager {
       .filter((item) => !isDaemonBackgroundWorkItem(item));
     if (work.length > 0) {
       reasons.push(`it has background work: ${work.map((item) => item.description).join(", ")}`);
+    } else if (this.hasPendingWakeup(agentId)) {
+      // A queued steer, an undelivered task notification or a one-shot wakeup; a live task also
+      // reads as background work above, so it is named once.
+      reasons.push("it has a pending wakeup that will start a turn by itself");
     }
     const subagents = this.runningProviderSubagents.get(agentId)?.size ?? 0;
     if (subagents > 0) reasons.push(`it has ${subagents} running provider subagent(s)`);

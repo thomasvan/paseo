@@ -36,6 +36,7 @@ class GuardSession extends FakeRewindSession {
   private readonly permissions = new Map<string, AgentPermissionRequest>();
   private closeGate: Promise<void> | null = null;
   failClose = false;
+  pendingWakeup = false;
   closeStarted = Promise.withResolvers<void>();
   turnsStarted = 0;
 
@@ -68,6 +69,10 @@ class GuardSession extends FakeRewindSession {
     const request: AgentPermissionRequest = { id, name: "Bash", kind: "tool", input: {} };
     this.permissions.set(id, request);
     this.push({ type: "permission_requested", provider: this.provider, request });
+  }
+
+  hasPendingWakeup(): boolean {
+    return this.pendingWakeup;
   }
 
   override getPendingPermissions(): AgentPermissionRequest[] {
@@ -116,6 +121,7 @@ class GuardClient implements AgentClient {
 /** Real storage whose reads and writes a row can fail or hold. */
 class GuardStorage extends AgentStorage {
   listFailures = 0;
+  listPassesBeforeFailure = 0;
   listGate: Promise<void> | null = null;
   listReached = Promise.withResolvers<void>();
   failNextSnapshot = false;
@@ -131,7 +137,9 @@ class GuardStorage extends AgentStorage {
   }
 
   override async listByWorkspace(workspaceId: string): Promise<StoredAgentRecord[]> {
-    if (this.listFailures > 0) {
+    if (this.listPassesBeforeFailure > 0) {
+      this.listPassesBeforeFailure -= 1;
+    } else if (this.listFailures > 0) {
       this.listFailures -= 1;
       throw new Error("agent list unreadable");
     }
@@ -311,12 +319,21 @@ describe("archive_agent from an agent", () => {
       case: "background work",
       reason: "it has background work: watch logs",
       arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
+        // A live task also reads as a pending wakeup; the refusal names it once.
+        t.session.pendingWakeup = true;
         t.session.push({
           type: "background_work",
           provider: "claude",
           items: [{ id: "bg-1", kind: "shell", description: "watch logs" }],
         });
         await vi.waitFor(() => expect(h.manager.listAgentBackgroundWork(t.id)).toHaveLength(1));
+      },
+    },
+    {
+      case: "a pending wakeup",
+      reason: "it has a pending wakeup that will start a turn by itself",
+      arrange: async (_h: Harness, t: { session: GuardSession }) => {
+        t.session.pendingWakeup = true;
       },
     },
     {
@@ -359,6 +376,71 @@ describe("archive_agent from an agent", () => {
     await expect(refusal).rejects.not.toThrow(/;/);
     expect(await h.isArchived(target.id)).toBe(false);
     expect(h.manager.getAgent(target.id)).not.toBeNull();
+  });
+
+  // Live work reaches a live agent without the lane, so it can arrive while the archive reads.
+  test.each([
+    {
+      producer: "a provider permission request",
+      reason: "it has 1 pending permission request(s)",
+      produce: async (_h: Harness, t: { session: GuardSession }) => {
+        t.session.requestPermission("perm-late");
+      },
+    },
+    {
+      producer: "a queued message",
+      reason: "it has queued messages",
+      produce: async (h: Harness, t: { id: string }) => {
+        h.queued.add(t.id);
+      },
+    },
+    {
+      producer: "a stream on the live agent",
+      reason: "it is running a turn",
+      produce: async (h: Harness, t: { id: string; session: GuardSession }) => {
+        t.session.holdTurns = true;
+        void h.prompt(t.id, "started while the archive read").catch(() => undefined);
+        await vi.waitFor(() => expect(h.manager.getAgent(t.id)?.lifecycle).toBe("running"));
+      },
+    },
+  ])(
+    "refuses live work from $producer that arrives during its reads",
+    async ({ reason, produce }) => {
+      const h = await createHarness();
+      const { target, read, archive } = await callerAndTarget(h);
+      await read();
+      const gate = Promise.withResolvers<void>();
+      h.storage.activeReached = Promise.withResolvers<void>();
+      h.storage.activeGate = gate.promise;
+
+      const refusal = archive();
+      await h.storage.activeReached.promise;
+      await produce(h, target);
+      gate.resolve();
+
+      await expect(refusal).rejects.toThrow(reason);
+      expect(await h.isArchived(target.id)).toBe(false);
+      expect(h.manager.getAgent(target.id)).not.toBeNull();
+    },
+  );
+
+  test("a commit the close drains after the reads counts as a change since the read", async () => {
+    const h = await createHarness();
+    const { target, read, archive } = await callerAndTarget(h);
+    await read();
+    const readRevision = h.manager.readActivityRevision.bind(h.manager);
+    vi.spyOn(h.manager, "readActivityRevision").mockImplementationOnce(async (id) => {
+      const revision = await readRevision(id);
+      target.session.push({
+        type: "timeline",
+        provider: "claude",
+        item: { type: "assistant_message", text: "said after the read" },
+      });
+      return revision;
+    });
+
+    await expect(archive()).rejects.toThrow("its activity changed since your last");
+    expect(await h.isArchived(target.id)).toBe(false);
   });
 
   test("names each live child with its state, in any workspace", async () => {
@@ -571,6 +653,20 @@ describe("archive_workspace from an agent", () => {
     expect(await h.isArchived(stored.id)).toBe(false);
   });
 
+  test("stops before the workspace record when its teardown cannot list the agents", async () => {
+    const h = await createHarness();
+    await h.addWorkspace({ workspaceId: "ws-caller" });
+    await h.addWorkspace({ workspaceId: "ws-b" });
+    const caller = await h.createAgent("ws-caller");
+    h.storage.listPassesBeforeFailure = 1;
+    h.storage.listFailures = 1;
+
+    await expect(h.tool(caller.id, "archive_workspace", { workspaceId: "ws-b" })).rejects.toThrow(
+      "agent list unreadable",
+    );
+    expect(h.archivedWorkspaces).toEqual([]);
+  });
+
   test("stops before the workspace record when an agent archive fails", async () => {
     const h = await createHarness();
     await h.addWorkspace({ workspaceId: "ws-caller" });
@@ -589,6 +685,17 @@ describe("archive_workspace from an agent", () => {
     {
       admission: "an agent created",
       admit: (h: Harness) => h.createAgent("ws-b"),
+      arrange: async () => undefined as string | undefined,
+    },
+    {
+      admission: "an agent imported",
+      admit: (h: Harness) =>
+        h.manager.importProviderSession({
+          provider: "claude",
+          providerHandleId: "imported-session",
+          cwd: h.root,
+          workspaceId: "ws-b",
+        }),
       arrange: async () => undefined as string | undefined,
     },
     {
