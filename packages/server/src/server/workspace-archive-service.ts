@@ -203,7 +203,8 @@ async function archiveByScopeWithPriority(
   };
 
   checkpoint();
-  const runArchive = async (): Promise<ArchiveResult> => {
+  // AIROOM-PATCH(archive-guard): the archive itself; `runArchive` below adds the guard.
+  const runUnguarded = async (): Promise<ArchiveResult> => {
     checkpoint();
     const target = await resolveArchiveTarget(dependencies, request.scope);
     const targetWorkspaceIds = target.workspaceIds;
@@ -270,19 +271,19 @@ async function archiveByScopeWithPriority(
       }
     }
   };
-
   // AIROOM-PATCH(archive-guard): the guarded check runs where the archive runs, behind any
   // archive of the same checkout, and never joins another caller's archive.
-  const run = request.guarded
-    ? () => runGuardedArchive(dependencies, request.scope, runArchive)
-    : runArchive;
+  const runArchive = request.guarded
+    ? () => runGuardedArchive(dependencies, request.scope, runUnguarded)
+    : runUnguarded;
+
   const checkoutPath = dependencies.workspaceArchiveOperations
     ? await resolveArchiveCheckoutPath(dependencies, request.scope)
     : null;
   if (dependencies.workspaceArchiveOperations && checkoutPath) {
-    return dependencies.workspaceArchiveOperations.withCheckout(checkoutPath, run);
+    return dependencies.workspaceArchiveOperations.withCheckout(checkoutPath, runArchive);
   }
-  return run();
+  return runArchive();
 }
 
 /**

@@ -138,8 +138,10 @@ merge, and see `detached-arg` for what it must do first.
 | [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
 | [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)                   | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 | [`plugin-provider-extends`](#plugin-provider-extends)                       | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`provider-system-prompt-file`](#provider-system-prompt-file)               | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`archive-guard`](#archive-guard)                                           | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Nine patches, 262 marker sites.
+Eleven patches, 317 marker sites.
 
 ## Where the tests live
 
@@ -878,6 +880,48 @@ Coverage: the prompt-file rows in `plugin-provider.test.ts` and
 Retire when upstream supplies file-backed per-provider prompts with these
 failure and refresh semantics and the row passes without this patch.
 
+## archive-guard
+
+An agent's `archive_agent` and `archive_workspace` refuse to lose live work. The guard applies
+only to a catalog with a `callerAgentId`, MCP and native tools alike; the top-level catalog, the
+websocket requests (the app, `paseo archive`, `paseo workspace archive`) and the daemon's own
+archives are unguarded. A refusal is a tool error naming every reason that holds, and changes
+nothing. There is no bypass flag; `force` keeps its meaning, a dirty tree's deletion only.
+
+- **`archive_agent`** (`AgentManager.archiveAgentGuarded`) refuses when the target is running a
+  turn or initializing, has a pending permission, a queued message (`AgentMessageDelivery.hasPending`;
+  a `held` inbox does not count), provider background work other than the daemon's own items, a
+  running provider subagent, or an unarchived non-internal child in any workspace; or when its
+  activity revision is not the one the caller's last `get_agent_activity` of it recorded. The
+  revision is the timeline head `epoch:seq:retirementCount` (`none` without history), so a commit,
+  a rewind and an epoch change all count. `get_agent_activity` reads it after `loadAgentHistory`
+  and before the timeline fetch, so a commit during the read counts and a history imported by the
+  load does not. Reads are kept in memory per caller and target: a restart forgets them, and the
+  guard refuses until the caller reads again.
+- **The lane.** The check and the archive run in one entry of the target's lifecycle lane that
+  registers nothing for coalescing, so an unguarded archive never takes its refusal and it never
+  takes an unguarded archive's result; queued behind an archive it finds the target archived and
+  answers as before. A prompt that waits on the lane reads the record after the wait
+  (`sendPreparedPromptToAgent` and `streamAfterRuntimeCollection`, each also after its load): an
+  archived agent takes the archived-agent path (unarchive, or decline) or the prompt is refused,
+  never loaded and run.
+- **`archive_workspace`** (`archiveByScope` with `guarded`) refuses while any non-internal agent of
+  the workspace is unarchived, the caller included, naming each. It runs inside the checkout gate
+  and never joins another caller's archive. It holds the workspace's admissions from before the
+  check to the end of the archive: agent creation into the workspace and unarchive of one of its
+  agents meet the hold and are refused, and the hold first waits for admissions under way. Under
+  the guard a failed agent list or agent archive throws instead of logging and continuing.
+  Internal agents neither count nor survive.
+
+Carry it through a sync by keeping those rules where upstream's archive, prompt-admission and
+create paths now live. Coverage: `agent/tools/paseo-tools.archive-guard.airoom.test.ts` drives a
+real `AgentManager` and storage through the tool catalog, and a test daemon through its agent
+and top-level MCP routes and the websocket; `mcp-server.test.ts`'s manager stub gains
+`waitForAgentClose` (marked).
+
+Retire when upstream guards agent-scoped archives against live work with these rules and these
+tests pass without the patch.
+
 ## Sync procedure
 
 Derive the patch-owned files, check what upstream changed in them, dry-run the merge, then
@@ -1033,7 +1077,9 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 ```
 122 wakeup-each
  49 plugin-provider-extends
+ 39 archive-guard
  31 codex-foreground-release
+ 16 provider-system-prompt-file
  16 interrupted-turn-tasks
  14 compact-reserves-turn
  10 agent-send-interrupt
@@ -1042,7 +1088,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-262 sites under 9 names.
+317 sites under 11 names.
 
 Then merge and verify:
 
@@ -1094,6 +1140,7 @@ vt packages/plugin/src/server/acp.test.ts --maxWorkers=2
 cd packages/server
 # The fork's own files first: the cheapest signal.
 vt src/server/agent/create-agent/create.airoom.test.ts
+vt src/server/agent/tools/paseo-tools.archive-guard.airoom.test.ts
 vt src/server/agent/finish-subscriptions/finish-subscriptions.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/observation-stream.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/report-tracker.airoom.test.ts
@@ -1120,6 +1167,8 @@ vt src/server/agent/providers/codex-interrupted-turn-terminals.test.ts
 vt src/server/agent/providers/claude/agent.test.ts
 vt src/server/agent/providers/pi/agent.test.ts
 vt src/server/schedule/service.test.ts
+vt src/server/agent/agent-prompt.test.ts
+vt src/server/workspace-archive-service.test.ts
 vt src/server/bootstrap.smoke.test.ts
 # The scope of agent-send-interrupt: upstream's raw-RPC, CLI, client and protocol guards.
 vt src/server/daemon-e2e/agent-message-behaviors.test.ts

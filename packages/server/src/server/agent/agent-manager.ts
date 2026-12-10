@@ -5065,6 +5065,7 @@ export class AgentManager {
       agentStorage: this.requireRegistry(),
       logger: this.logger,
     });
+    // AIROOM-PATCH(archive-guard): the load waits on the lane again; read once more after it.
     await this.refuseArchivedPrompt(agentId);
     yield* this.streamAgent(agentId, prompt, options, promptStart);
   }

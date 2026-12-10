@@ -3549,6 +3549,7 @@ function createToolCatalog(
       // AIROOM-PATCH(archive-guard): the head before the fetch, so a commit during it counts.
       const revision = callerAgentId ? await agentManager.readActivityRevision(agentId) : null;
       const timeline = await agentManager.getTimeline(agentId);
+      // AIROOM-PATCH(archive-guard): recorded once the read has returned.
       if (callerAgentId && revision)
         agentManager.recordActivityRead(callerAgentId, agentId, revision);
       const currentModeId =
