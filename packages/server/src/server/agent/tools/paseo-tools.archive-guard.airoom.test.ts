@@ -331,7 +331,8 @@ describe("archive_agent from an agent", () => {
     },
     {
       case: "a pending wakeup",
-      reason: "it has a pending wakeup that will start a turn by itself",
+      reason:
+        "it has a pending wakeup that has not run (an admitted steer, a task notification or a scheduled wakeup): prompt it once to take a steer or notification, or have it delete a scheduled wakeup",
       arrange: async (_h: Harness, t: { session: GuardSession }) => {
         t.session.pendingWakeup = true;
       },

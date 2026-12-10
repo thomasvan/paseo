@@ -3607,7 +3607,9 @@ export class AgentManager {
     } else if (this.hasPendingWakeup(agentId)) {
       // A queued steer, an undelivered task notification or a one-shot wakeup; a live task also
       // reads as background work above, so it is named once.
-      reasons.push("it has a pending wakeup that will start a turn by itself");
+      reasons.push(
+        "it has a pending wakeup that has not run (an admitted steer, a task notification or a scheduled wakeup): prompt it once to take a steer or notification, or have it delete a scheduled wakeup",
+      );
     }
     const subagents = this.runningProviderSubagents.get(agentId)?.size ?? 0;
     if (subagents > 0) reasons.push(`it has ${subagents} running provider subagent(s)`);
