@@ -141,7 +141,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`provider-system-prompt-file`](#provider-system-prompt-file)               | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 | [`archive-guard`](#archive-guard)                                           | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Eleven patches, 317 marker sites.
+Eleven patches, 318 marker sites.
 
 ## Where the tests live
 
@@ -1092,7 +1092,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-317 sites under 11 names.
+318 sites under 11 names.
 
 Then merge and verify:
 
