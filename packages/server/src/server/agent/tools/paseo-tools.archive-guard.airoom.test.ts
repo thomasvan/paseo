@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createTestPaseoDaemon } from "../../test-utils/paseo-daemon.js";
 import { DaemonClient } from "../../test-utils/daemon-client.js";
+import { readLocalCredential } from "../../local-credential.js";
 import { createTestAgentClients } from "../../test-utils/fake-agent-client.js";
 import { AgentManager } from "../agent-manager.js";
 import { sendPreparedPromptToAgent } from "../agent-prompt.js";
@@ -821,7 +822,13 @@ describe("unguarded archives", () => {
       const url = new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`);
       if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
       const session = new Client({ name: "archive-guard-test", version: "1.0.0" });
-      await session.connect(new StreamableHTTPClientTransport(url));
+      // `/mcp/agents` takes a bearer; the local credential serves the caller the query names.
+      const token = readLocalCredential(daemon.paseoHome);
+      await session.connect(
+        new StreamableHTTPClientTransport(url, {
+          requestInit: { headers: { Authorization: `Bearer ${token!}` } },
+        }),
+      );
       return session;
     };
     try {

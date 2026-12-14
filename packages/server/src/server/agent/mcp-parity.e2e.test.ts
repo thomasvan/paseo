@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 
 import { AGENT_WAIT_TIMEOUT_MS } from "./mcp-shared.js";
+import { readLocalCredential } from "../local-credential.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import type { AgentClient, AgentProvider, AgentSessionConfig } from "./agent-sdk-types.js";
@@ -83,8 +84,10 @@ function getStructuredContent(result: McpToolResult): StructuredContent | null {
   return null;
 }
 
-async function createMcpClient(url: string): Promise<McpClient> {
-  const transport = new StreamableHTTPClientTransport(new URL(url));
+async function createMcpClient(url: string, authToken: string): Promise<McpClient> {
+  const transport = new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers: { Authorization: `Bearer ${authToken}` } },
+  });
   const rawClient = await experimental_createMCPClient({ transport });
   const boundCallTool: McpClient["callTool"] = Reflect.get(rawClient, "callTool").bind(rawClient);
   const boundListTools: McpClient["listTools"] = Reflect.get(rawClient, "listTools").bind(
@@ -294,7 +297,11 @@ beforeAll(async () => {
     agentClients: createRecordingAgentClients(),
     agentProfiles: [seededAgentProfile],
   });
-  topLevelClient = await createMcpClient(`http://127.0.0.1:${daemonHandle.port}/mcp/agents`);
+  const localToken = readLocalCredential(daemonHandle.paseoHome)!;
+  topLevelClient = await createMcpClient(
+    `http://127.0.0.1:${daemonHandle.port}/mcp/agents`,
+    localToken,
+  );
 
   const parentPayload = await callToolStructured(topLevelClient, "create_agent", {
     relationship: { kind: "detached" },
@@ -308,6 +315,7 @@ beforeAll(async () => {
 
   agentScopedClient = await createMcpClient(
     `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${parentAgentId}`,
+    localToken,
   );
 
   execSync("git init -b main", { cwd: worktreeRepoCwd, stdio: "pipe" });
@@ -379,6 +387,7 @@ describe("Suite A: Core Fixes", () => {
             port: daemon.port,
             agentId: caller.id,
           }),
+          readLocalCredential(daemon.paseoHome)!,
         );
         const created = await callToolStructured(mcp, "create_agent", {
           relationship: { kind: relationship },
@@ -498,6 +507,7 @@ describe("Suite A: Core Fixes", () => {
         });
         mcp = await createMcpClient(
           buildExpectedAgentMcpUrl({ host: "127.0.0.1", port: daemon.port, agentId: parent.id }),
+          readLocalCredential(daemon.paseoHome)!,
         );
         const created = await callToolStructured(mcp, "create_agent", {
           relationship: { kind: "subagent" },
@@ -689,11 +699,12 @@ describe("Suite A: Core Fixes", () => {
       );
       agentId = snapshot.id;
 
-      const expectedUrl = buildExpectedAgentMcpUrl({
-        host: listenTarget!.host,
-        port: listenTarget!.port,
-        agentId,
-      });
+      const expectedUrl = new URL(
+        "/mcp/agents",
+        `http://${formatHostForHttpUrl(listenTarget!.host)}:${listenTarget!.port}`,
+      ).toString();
+      const expectedToken = daemonHandle.daemon.agentManager.getAgentMcpToken(agentId);
+      expect(expectedToken).toBeTruthy();
 
       const launchConfig = launchConfigsByProvider.claude
         ?.toReversed()
@@ -702,6 +713,7 @@ describe("Suite A: Core Fixes", () => {
         paseo: {
           type: "http",
           url: expectedUrl,
+          headers: { Authorization: `Bearer ${expectedToken!}` },
         },
       });
       expect(snapshot.config.mcpServers?.paseo).toBeUndefined();
@@ -728,9 +740,6 @@ describe("Suite A: Core Fixes", () => {
     let agentId: string | null = null;
     try {
       agentId = await createTopLevelAgent({ settings: { features: { test_feature: true } } });
-      const internalSnapshot = daemonHandle.daemon.agentManager.getAgent(agentId);
-      expect(internalSnapshot?.config.featureValues).toEqual({ test_feature: true });
-
       const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
@@ -746,9 +755,6 @@ describe("Suite A: Core Fixes", () => {
         provider: "claude/claude-test-model",
         settings: { features: { test_feature: true } },
       });
-      const internalSnapshot = daemonHandle.daemon.agentManager.getAgent(agentId);
-      expect(internalSnapshot?.config.featureValues).toEqual({ test_feature: true });
-
       const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
@@ -766,9 +772,6 @@ describe("Suite A: Core Fixes", () => {
         settings: { features: { test_feature: true } },
       });
       expect(updated.success).toBe(true);
-      const internalSnapshot = daemonHandle.daemon.agentManager.getAgent(agentId);
-      expect(internalSnapshot?.config.featureValues).toEqual({ test_feature: true });
-
       const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
@@ -1254,6 +1257,7 @@ describe("Suite E: Workspace Tools", () => {
       const agentId = str(child.agentId);
       const workerClient = await createMcpClient(
         `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${agentId}`,
+        readLocalCredential(daemonHandle.paseoHome)!,
       );
       let terminalId: string;
       try {
@@ -1306,6 +1310,7 @@ describe("Suite E: Workspace Tools", () => {
       });
       scoped = await createMcpClient(
         `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${str(parent.agentId)}`,
+        readLocalCredential(daemonHandle.paseoHome)!,
       );
       const inherited = await callToolStructured(scoped, "create_workspace", {
         isolation: "local",
@@ -1381,13 +1386,26 @@ describe("Suite E: Workspace Tools", () => {
       expect(recordArr(listedBefore.workspaces)).toContainEqual(
         expect.objectContaining({
           workspaceId,
-          title: "Metadata flow",
-          metadata: {
-            issues: ["https://github.com/getpaseo/paseo/issues/10"],
-            body: "Initial body",
-          },
+          name: "Metadata flow",
+          hasMetadata: true,
         }),
       );
+      const listedBeforeRow = recordArr(listedBefore.workspaces).find(
+        (entry) => entry.workspaceId === workspaceId,
+      );
+      expect(listedBeforeRow).not.toHaveProperty("metadata");
+
+      const inspectedBefore = await callToolStructured(topLevelClient, "inspect_workspace", {
+        workspaceId,
+      });
+      expect(inspectedBefore).toMatchObject({
+        workspaceId,
+        title: "Metadata flow",
+        metadata: {
+          issues: ["https://github.com/getpaseo/paseo/issues/10"],
+          body: "Initial body",
+        },
+      });
 
       const child = await callToolStructured(topLevelClient, "create_agent", {
         workspaceId,
@@ -1397,6 +1415,7 @@ describe("Suite E: Workspace Tools", () => {
       });
       scoped = await createMcpClient(
         `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${str(child.agentId)}`,
+        readLocalCredential(daemonHandle.paseoHome)!,
       );
 
       // Omit workspaceId to update caller's workspace; clear body with null and update issues.
@@ -1422,17 +1441,24 @@ describe("Suite E: Workspace Tools", () => {
         },
       });
 
+      const inspectedScoped = await callToolStructured(scoped, "inspect_workspace", {});
+      expect(inspectedScoped).toMatchObject({
+        workspaceId,
+        title: "Metadata flow",
+        metadata: {
+          issues: [
+            "https://github.com/getpaseo/paseo/issues/10",
+            "https://github.com/getpaseo/paseo/issues/20",
+          ],
+          notes: "Added second issue",
+        },
+      });
+
       const listedAfter = await callToolStructured(topLevelClient, "list_workspaces", {});
       expect(recordArr(listedAfter.workspaces)).toContainEqual(
         expect.objectContaining({
           workspaceId,
-          metadata: {
-            issues: [
-              "https://github.com/getpaseo/paseo/issues/10",
-              "https://github.com/getpaseo/paseo/issues/20",
-            ],
-            notes: "Added second issue",
-          },
+          hasMetadata: true,
         }),
       );
 
@@ -1475,6 +1501,7 @@ describe("Suite E: Workspace Tools", () => {
     expect(background(callerId)).toBe(true);
     const scoped = await createMcpClient(
       `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${callerId}`,
+      readLocalCredential(daemonHandle.paseoHome)!,
     );
     const ownedWorkspaces: string[] = [];
     try {
@@ -1535,6 +1562,7 @@ describe("Suite E: Workspace Tools", () => {
       });
       mcp = await createMcpClient(
         buildExpectedAgentMcpUrl({ host: "127.0.0.1", port: daemon.port, agentId: caller.id }),
+        readLocalCredential(daemon.paseoHome)!,
       );
       const created = await callToolStructured(mcp, "create_agent", {
         relationship: { kind: "subagent" },

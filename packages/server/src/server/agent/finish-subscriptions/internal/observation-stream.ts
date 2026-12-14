@@ -1,5 +1,5 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
-import type { AgentStreamEvent } from "../../agent-sdk-types.js";
+import { getAgentStreamEventTurnId, type AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { HostObservation } from "../../host-operations/index.js";
 import type { FinishSubscription, FinishObservationSession } from "../index.js";
 import { createObservationBuffer } from "./observation-buffer.js";
@@ -57,10 +57,14 @@ function terminalOutcome(
   event: AgentStreamEvent | undefined,
   lastMessage: string | null,
   reportTracker?: ObservationReportTracker,
+  isTurnNotificationOnly?: (turnId: string) => boolean,
 ) {
   const cleanCompletion = snapshot.status === "idle" && event?.type === "turn_completed";
   const reportedToCaller =
     reportTracker && cleanCompletion ? reportTracker.isReported() : undefined;
+  const turnId = event ? getAgentStreamEventTurnId(event) : undefined;
+  const notificationOnly =
+    cleanCompletion && turnId !== undefined && isTurnNotificationOnly?.(turnId) === true;
   if (cleanCompletion) reportTracker?.onActivity({ type: "turn_completed" });
   return {
     status: snapshot.status === "error" ? ("error" as const) : ("idle" as const),
@@ -69,6 +73,7 @@ function terminalOutcome(
     error: snapshot.lastError ?? null,
     ...(event?.type === "turn_canceled" ? { reason: "was canceled" as const } : {}),
     ...(reportedToCaller !== undefined ? { reportedToCaller } : {}),
+    ...(notificationOnly ? { notificationOnly: true as const } : {}),
   };
 }
 function observeState(
@@ -77,6 +82,7 @@ function observeState(
   event?: AgentStreamEvent,
   lastMessage: string | null = null,
   reportTracker?: ObservationReportTracker,
+  isTurnNotificationOnly?: (turnId: string) => boolean,
 ): void {
   // AIROOM-PATCH(wakeup-each): before the activity early return, which takes `turn_started`. An
   // activity event the local observer forwards with no snapshot leaves the latest state as it was.
@@ -112,7 +118,9 @@ function observeState(
       error: null,
     });
   } else if (isTerminal(snapshot, event)) {
-    buffer.push(terminalOutcome(snapshot, event, lastMessage, reportTracker));
+    buffer.push(
+      terminalOutcome(snapshot, event, lastMessage, reportTracker, isTurnNotificationOnly),
+    );
   }
 }
 
@@ -122,11 +130,13 @@ export async function openFinishObservation(
   record: FinishSubscription,
   signal: AbortSignal,
   reportTracker?: ObservationReportTracker,
+  isTurnNotificationOnly?: (turnId: string) => boolean,
+  holdPermissionNotices?: () => boolean,
 ): Promise<FinishObservationSession> {
   signal.throwIfAborted();
   const controller = new AbortController();
   const lifetime = AbortSignal.any([signal, controller.signal]);
-  const buffer = createObservationBuffer(lifetime);
+  const buffer = createObservationBuffer(lifetime, holdPermissionNotices);
   let opened!: () => void;
   let failed!: (error: unknown) => void;
   const ready = new Promise<void>((resolve, reject) => {
@@ -143,7 +153,14 @@ export async function openFinishObservation(
         const release = await host.observe(
           record.childAgentId,
           (snapshot, event, lastMessage) =>
-            observeState(buffer, snapshot, event, lastMessage, reportTracker),
+            observeState(
+              buffer,
+              snapshot,
+              event,
+              lastMessage,
+              reportTracker,
+              isTurnNotificationOnly,
+            ),
           lifetime,
           (error) => buffer.fail(error),
         );

@@ -30,8 +30,9 @@ file once.
   `internal/observation-stream.ts`, the `state()` of the object `openFinishObservation` returns; in
   `create-agent/create.ts`, the `labels` spread in `resolveMcpCreateAgent`; in
   `tools/paseo-tools.ts`, the `notifyOnFinish` of `createToolCatalog`'s agent-scoped send schema
-  (the removed default and the description) and the parameter list of its `send_agent_prompt`
-  handler; in `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in
+  (the removed default and the description), the parameter list of its `send_agent_prompt`
+  handler and the first condition of its nested `prepareRemoteNotification` (upstream's
+  `notifyOnFinish === false` clause removed); in `app/e2e/support/helpers/subagents.ts`, `.toBe(finishes)` in
   `delegateFleetThroughMcp`'s `expectCompletion`. Tests: in `finish-subscriptions.test.ts`,
   `following` (its `watch` parameter and the `register(watch)` call), the test "failed removal
   after dispatch acknowledgment retries only storage, preserving the accepted outcome" (its comment
@@ -53,10 +54,7 @@ file once.
   titled "create_agent with $args keeps the parent agent label: $parentLabel" in
   `describe("Suite A: Core Fixes")`.
 - `codex-foreground-release`: `AgentSession.releaseForegroundTurn` in `agent-sdk-types.ts`;
-  `wrapSessionProvider` in `provider-registry.ts` (its `releaseForegroundTurn` forward); in
-  `providers/codex-app-server-agent.ts`, the clearing line of
-  `CodexAppServerAgentSession.releaseForegroundTurn` (`this.activeForegroundTurnId = null`) and
-  `CodexAppServerAgentSession.interrupt` (its `interruptWithoutIdentifiedTurn` call);
+  `wrapSessionProvider` in `provider-registry.ts` (its `releaseForegroundTurn` forward);
   `ControlledInterruptSession.heldForegroundTurnId` in `agent-manager.test.ts`.
 - `compact-reserves-turn`: in `providers/codex-app-server-agent.ts`,
   `CodexAppServerAgentSession.flushRootTurnAnnouncementWaiters`, in the return type of
@@ -69,6 +67,9 @@ file once.
   another agent. The response returns at once. …"); the changed rows of the `it` "$behavior from
   agent-scoped=$agentScoped to a working agent (steering: $steering) is $outcome" in the describe
   "send_agent_prompt MCP tool" of `mcp-server.test.ts`.
+- `provider-system-prompt-file`: `AcpRuntime.open` in `plugin/src/server/acp-internal/connection.ts`
+  (its `readProviderSystemPrompt` read and the `systemPrompt` it passes), and the generated
+  `website/public/schemas/paseo.config.v1.json`, whose JSON cannot carry a marker.
 - `interrupted-turn-tasks`: in `providers/claude/agent.ts`, `INTERRUPTED_TURN_TASK_STOP_TIMEOUT_MS`,
   `ClaudeAgentSession.startedCommandUuidsBeforeInit` and
   `ClaudeAgentSession.unboundShellTaskInterrupt` (the marker sits above the property before them).
@@ -91,20 +92,29 @@ the markers.
 
 ## Current upstream sync
 
-`airoom/patches` carries upstream tag `v0.19.1` (commit
-`a9a803be528e84971cfd31ea960f9bd9c1ee2c6d`, tag object `631f64a0d90d40c591537d036bc98557fccb75bf`),
-merged by its OID on top of the merge of `v0.19.0` (`8c2c5d510`). The gate admits it by the
-release-tag path over `aabb11736`: `git cherry` marks four commits of the tag `+`, the changelog
-commits `b1ce00192` and `e7f291310` (both changelogs, release notes only) and the cuts `8c2c5d510`
-and `a9a803be5`, whose only new files are the eight Android changelogs the gate lists for v0.19.0
-and v0.19.1; every other line of the two cuts is a `version` or `@getpaseo/*` pin. The next
-sync's `PREVIOUS_TARGET` is `a9a803be5`.
+`airoom/patches` carries upstream tag `v0.21.3` (commit
+`78ce8ef31e010c3aaa8045b946b644d2a57e6db1`, tag object `001759388073c671161dde5006ae008a56b25d2e`),
+merged by its OID into the previous sync commit. The gate admits it by the release-tag path over
+`29bb54dfe`: `git cherry` marks four commits of the tag `+`, the changelog commits `9df4e6e31`
+(both changelogs) and `6b508ef2a` (both changelogs and the four 0.21.3 Android changelogs,
+release notes only), the cut `079fa8d18`, whose only new files are the four Android changelogs the
+gate lists for v0.21.3 and whose every other line is a `version` or `@getpaseo/*` pin, and
+`78ce8ef31`, which changes only `nix/npm-deps.hash`. The next sync's `PREVIOUS_TARGET` is
+`78ce8ef31`.
 
-Two upstream rows fail at v0.19.1 on stock as on this branch: four rows of
-`mcp-parity.e2e.test.ts` (provider features over MCP, and `list_profiles`), and
-`daemon-restart-resume.e2e.test.ts`' `Stop holds the queue and its finish notice across a restart
-until the next prompt`, which expects a person's prompt to carry a held agent message that #11915
-now leaves in the queue.
+Three upstream rows fail at v0.21.3 on stock as on this branch: `daemon-restart-resume.e2e.test.ts`'
+`host restart recovery settings (enabled=true)`, and its `Stop holds the queue and its finish
+notice across a restart until the next prompt`, which expects a person's prompt to carry a held
+agent message that #11915 leaves in the queue; and `hosts.e2e.test.ts`' `a 50 MiB timeline crosses
+a routed host without dropping content or the route`, which times out at 30 s.
+`daemon-restart-resume.e2e.test.ts`' `createBusyAgent` waits 15 s for a held turn to be stored
+`running` and misses it now and then, on stock as here, failing whichever of its rows it serves.
+
+Since #12599 `/mcp/agents` refuses a request without a bearer, so the room's seats reach the
+Paseo tools through Paseo's own injection (`daemon.tools.enabled: true`), and this sync retired
+`native-tools-injection-independent`, whose only effect was with injection off. Upstream #12505
+fixed the unidentified-turn interrupt `codex-foreground-release` carried, and its other parts
+stay.
 
 The v0.19.0 sync retired `pi-capture-rejection-observed` (upstream #11329 observes the pending result in
 `waitForExtensionResult`) and `agent-message-raw-body` (upstream #11175 writes every body raw,
@@ -120,28 +130,27 @@ also a batch a transient dispatch error or run-start timeout cut off), which
 `compact-reserves-turn` keeps from happening for a compaction. Finish notices enqueue as `steer`
 since #11915, so a notice joins a running caller turn whose provider can steer.
 
-Two tags say "remove after 2027-01-17": `COMPAT(detachedCreate)` in `agent/create-agent/intent.ts`
-and `COMPAT(nestedCreateAgentPlacement)` in `agent/tools/paseo-tools.ts`, upstream's only route to
-an agent-scoped detached create. A target past that date may delete either; read both before the
+Two tags say "remove after 2027-01-17", both unchanged at v0.21.3: `COMPAT(detachedCreate)` in
+`agent/create-agent/intent.ts` and `COMPAT(nestedCreateAgentPlacement)` in
+`agent/tools/paseo-tools.ts`, upstream's only route to an agent-scoped detached create. A target past that date may delete either; read both before the
 merge, and see `detached-arg` for what it must do first.
 
 ## The patches
 
-| Patch                                                                       | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                                                                                                         |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`wakeup-each`](#wakeup-each)                                               | a caller hears every finish of a child it owns or created, once each, across restarts         | Discussion [#4669](https://github.com/getpaseo/paseo/discussions/4669) and [its comment](https://github.com/getpaseo/paseo/discussions/4669#discussioncomment-19998841); issues [#6346](https://github.com/getpaseo/paseo/issues/6346) and [#11277](https://github.com/getpaseo/paseo/issues/11277), both closed |
-| [`detached-arg`](#detached-arg)                                             | the advertised `create_agent` schema can ask for a detached child                             | Discussion [#4670](https://github.com/getpaseo/paseo/discussions/4670)                                                                                                                                                                                                                                           |
-| [`native-tools-injection-independent`](#native-tools-injection-independent) | native Paseo tools survive MCP injection being off                                            | Discussion [#4671](https://github.com/getpaseo/paseo/discussions/4671)                                                                                                                                                                                                                                           |
-| [`codex-foreground-release`](#codex-foreground-release)                     | a Codex session's foreground slot is released on every path that ends its turn                | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), open; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed                                                                                                           |
-| [`agent-send-interrupt`](#agent-send-interrupt)                             | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                                                                                           |
-| [`interrupted-turn-tasks`](#interrupted-turn-tasks)                         | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
-| [`compact-reserves-turn`](#compact-reserves-turn)                           | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
-| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)                   | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
-| [`plugin-provider-extends`](#plugin-provider-extends)                       | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
-| [`provider-system-prompt-file`](#provider-system-prompt-file)               | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
-| [`archive-guard`](#archive-guard)                                           | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| Patch                                                         | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`wakeup-each`](#wakeup-each)                                 | a caller hears every finish of a child it owns or created, once each, across restarts         | Discussion [#4669](https://github.com/getpaseo/paseo/discussions/4669) and [its comment](https://github.com/getpaseo/paseo/discussions/4669#discussioncomment-19998841); issues [#6346](https://github.com/getpaseo/paseo/issues/6346) and [#11277](https://github.com/getpaseo/paseo/issues/11277), both closed |
+| [`detached-arg`](#detached-arg)                               | the advertised `create_agent` schema can ask for a detached child                             | Discussion [#4670](https://github.com/getpaseo/paseo/discussions/4670)                                                                                                                                                                                                                                           |
+| [`codex-foreground-release`](#codex-foreground-release)       | a Codex session's foreground slot is released on every path that ends its turn                | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), whose unidentified-turn interrupt #12505 fixes; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed                                                                 |
+| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                                                                                           |
+| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                                                                                 |
+| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                                                                                             |
+| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
+| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Eleven patches, 318 marker sites.
+Ten patches, 306 marker sites.
 
 ## Where the tests live
 
@@ -164,15 +173,16 @@ guards. Each leaves when upstream adds an equivalent.
   and accepts it only after dispatch. The rows drive an injected `FinishSubscriptions`.
 - `mcp-server.test.ts`, `excludes an archived agent that is also live from list_agents`: an
   archived agent resumed into memory for a history read stays out of a default
-  `list_agents`. Its fixture offers the archived record through `listActive`, where v0.17 and
-  later read stored records.
+  `list_agents`, which since #12224 lists through `AgentDirectory.list`; the guard fails when the
+  directory's final archive filter is gone. Its fixture offers the archived record through
+  `listActive`. U's `archive-discovery.e2e.test.ts` covers the case outside `test:integration`.
 - `mcp-server.test.ts`, `an agent's slash command to a closed agent runs out of band after the
 agent loads, and starts no turn`: an urgent command to a closed agent that is not archived
   loads it and runs out of band; #10611's rows send to archived agents only.
 
-Upstream CI does not run `agent-mcp.e2e.test.ts` or `mcp-parity.e2e.test.ts` (the server's
-`test:integration` list names neither), so a sync runs them by hand. `agent-mcp.e2e.test.ts`
-carries no patch, but its offline MCP cases guard the agent MCP route. `mcp-parity.e2e.test.ts`
+Upstream CI does not run `mcp-parity.e2e.test.ts` (the server's `test:integration` list does not
+name it), so a sync runs it by hand. `agent-mcp.e2e.test.ts` is in that list and carries no
+patch, but its offline MCP cases guard the agent MCP route, so a sync runs it too. `mcp-parity.e2e.test.ts`
 carries `detached-arg`'s rows; its `list_providers returns providers` timed out at 30 s on the
 room's host at v0.14.0 and is upstream's. `connected-hosts/hosts.e2e.test.ts` is in that list and
 carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync procedure`.
@@ -190,9 +200,10 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     the subscription follows the child, reporting each later turn end, until a turn end or a work
     change with nothing pending sends the final `finished`, or the 24-hour limit sends a final
     `finished` that says Paseo stopped following. A turn whose last act was the child's
-    `send_agent_prompt` to its caller sends no `finished` (#11583's report tracker). Since
-    v0.19.1 a notice enqueues as `steer` (#11915), and a steer Claude holds in its live query is
-    pending turn work (#11872), so the turn end before it is interim. The patch layers on what
+    `send_agent_prompt` to its caller sends no `finished` (#11583's report tracker), and a turn
+    run only from finish notices sends no interim notice while the watch follows (#11969's
+    `notificationOnly`). A notice enqueues as `steer` (#11915), and a steer Claude holds in its
+    live query is pending turn work (#11872), so the turn end before it is interim. The patch layers on what
     happens once that subscription settles. Its follow writes go through the watch's own store wrapper in `run`
     (`followStore`): serialized and abort-checked like every other write of the watch, so a
     supersession is never undone by a late follow write, and the follow write also
@@ -333,13 +344,18 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     a consumed streamed terminal then leaves the slot empty, and a re-armed watch would deliver
     the baseline as a second finish, while a queued work change, which upstream lets block the
     baseline, is no turn end.
-  - **Pending work:** a watch that waits for a turn and holds
-    no outcome (`watch.awaiting`) is left out of `delegations`, so it counts neither in
+  - **Pending work:** a watch that waits for a turn and holds no outcome (`watch.awaiting`) is
+    left out of `delegationWatches` and `awaitedCount`. It counts neither in
     `hasPendingForCaller` (a re-armed watch does not pin its caller, or through the family walk
-    the caller's parent, against idle-runtime cleanup) nor in `awaitsDelegates` (a Lead whose
+    the caller's parent, against idle-runtime cleanup), nor in `awaitsDelegates` (a Lead whose
     only watches wait on idle Workers settles as `finished` to its own caller, not "still
-    working: agents it is waiting on"). A watch that starts waiting rechecks its caller's
+    working: agents it is waiting on"), nor in the caller's waiting-on count (#12252), which also
+    holds the caller's `finished` attention notification while it is above zero (#13128).
+    Every change of `watch.awaiting` goes through `markAwaiting`, so `onAwaitedChange` listeners
+    hear a watch start or stop waiting. A watch that starts waiting rechecks its caller's
     followers (`recheckCallerOf`), as upstream does for a watch that ends without telling.
+    Upstream's `recheckOnStop` (#11969) fires only when a watch ends with a notice; a re-armed
+    watch keeps its set until then.
 - **Why:** a caller that drives one long-lived child across many prompts has to hear every
   finish, exactly once, across restarts; upstream follows a child only within one delegation and
   reports nothing once it has settled ("A child that has settled is not reported again,
@@ -385,6 +401,7 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     `initializing` snapshot or a `turn_started` with no `turnId` alone, and a snapshotless activity
     event does not overwrite the latest state;
   - the buffer keeps a queue, not one slot, and a `workChanged` entry never takes a turn's stamp;
+    upstream's permission-notice hold (#12625) sits beside the queue, not in place of it;
   - `run` starts the gate waiting only when every captured record awaits, drops a gated terminal
     of a child that is not archived unless the cycle follows, passes `following` a serialized,
     abort-checked store, re-arms on a settled `finished` (delivered, the limit's, or left silent
@@ -393,7 +410,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     again once it is taken) through `serialize` with an abort check first, under a fresh id drawn
     once per outcome, clearing `followingSince` and `messageId` and starting a fresh follow, and
     removes on every other outcome;
-  - `delegations` skips `watch.awaiting`;
+  - `delegationWatches` and `awaitedCount` skip `watch.awaiting`, and `watch.awaiting` changes
+    only through `markAwaiting`;
   - `create.ts` and the routed create write the creator mark, and `agent-manager.ts`'s three label
     patches pass through `withoutCreatorMark`;
   - a notify-off `send_agent_prompt`, local and routed, registers no watch and touches none the
@@ -431,8 +449,9 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
   turn's finish once, a routed notify-off send that keeps the caller's watch on that host, and a
   send to the caller's owner, local and routed, that arms no watch unless it asks for one;
   `finish notices for a child the caller created` drives `create_agent`, `send_agent_prompt` and
-  `update_agent` on one daemon (the mark kept through a label edit, a reparent, a detach, another
-  agent's send and an import's unarchive, and the mark a routed create writes)), and a detached
+  `update_agent` on one daemon (the mark kept through a label edit, a reparent made by the
+  operator, since an agent caller may not write the reserved parent label (#11862), a detach,
+  another agent's send and an import's unarchive, and the mark a routed create writes)), and a detached
   child and its creator prompting each other, where the child's sends to its creator arm nothing.
 - **Adapted upstream rows:** each row that expects the one-shot behaviour of a child its caller
   owns is adapted in place with a comment naming the patch, and each #10864 row adapted for the
@@ -483,10 +502,12 @@ qualified children in ordinary conversations`, prompts each child twice, so the 
     (`e2e/support/helpers/subagents.ts`) takes the exact count.
   - Three rows of `mcp-server.test.ts`' `create_agent MCP tool` expect the creator mark naming
     the caller among the labels a caller's create passes to `createAgent`.
+  - Both rows of `mcp-server.test.ts`' `reports %s permission requests and final completion`:
+    the child carries the caller as its parent, so the watch re-arms and one record stays,
+    awaiting a turn, where upstream's store empties.
 
   Rows whose watch the caller does not own are upstream's bytes: `finish-subscriptions.test.ts`'
-  `remote finish intent protects its caller through registration, observation and delivery`,
-  both rows of `mcp-server.test.ts`' `reports %s permission requests and final completion`, and
+  `remote finish intent protects its caller through registration, observation and delivery`, and
   both rows of `hosts.e2e.test.ts`' `remote prompt to a closed agent (archived=%s) reports its
 new turn instead of stale closure`.
 
@@ -519,122 +540,52 @@ new turn instead of stale closure`.
 - **Tests:** `mcp-parity.e2e.test.ts`, a two-row table beside the legacy-shape test, through
   `createCanonicalChildAgent`.
 
-## native-tools-injection-independent
-
-- **What:** the native Paseo tool catalog follows `mcp.enabled` alone, and "Enable tools"
-  (`tools.enabled`, #11189, which a config without it reads from the legacy
-  `mcp.enabled && mcp.injectIntoAgents`) decides only whether the daemon's MCP server is injected
-  into an agent. Upstream makes that one switch govern both: `AgentManager.paseoToolsEnabled` gates
-  the catalog and the injected URL in `prepareSessionConfig`, and `createPaseoToolCatalog` drops
-  every agent-scoped tool but `speak` when `tools.enabled` is false. The patch keeps three things
-  apart:
-  - `bootstrap.ts` sets `setPaseoToolsEnabled` and the plugin provider runtime's catalog switch
-    with `isNativePaseoToolsEnabled(mcpEnabled)` (`native-tools-gate.ts`) at startup and in
-    `syncAgentToolsState`, which every live change runs (`mcp.enabled`, `tools`, the legacy
-    `mcp.injectIntoAgents` and `browserTools.enabled`);
-  - `syncAgentToolsState` sets `AgentManager.setPaseoToolsInjected(mcpEnabled && tools.enabled)`
-    at listen, the first moment an MCP URL exists, and `prepareSessionConfig` injects the general
-    tools' MCP server only while it is on; voice keeps upstream's injection whatever the policy
-    (#11161);
-  - the catalog every agent's tools are built from (`createAgentToolHostDependencies`) takes
-    `nativePaseoToolsConfig`: upstream's tool groups, with `enabled` from `mcp.enabled`.
-- **Why:** the room serves each seat its own caller-scoped MCP server (`/mcp/agents`) and runs
-  injection off. On stock v0.19.0, `daemon.mcp.injectIntoAgents: false` reads as
-  `tools.enabled: false`: every new agent's stored policy is `{ enabled: false }`, and the
-  caller-scoped server serves `speak` alone. Setting `daemon.tools.enabled: true` instead turns
-  injection on with the tools, because it is the same switch. The per-provider `paseoTools` policy
-  is a second gate on top and cannot undo either.
-- **What a voice agent sees:** with MCP on and injection off, voice mode's injected server is
-  the agent's own caller-scoped route, which serves its whole catalog beside `speak`; upstream
-  serves `speak` alone there.
-- **Tests:** `native-tools-gate.airoom.test.ts` starts a daemon with injection off and, after each
-  change, launches a Claude agent with native tools and a Codex agent without them: the first
-  must hold `send_agent_prompt` in its catalog exactly while MCP is enabled, the second must
-  carry the injected `paseo` server exactly while injection is on (a native-tools launch strips
-  that server, so injection shows only on the second). The changes: at start, injection turned
-  on and off by a config patch, `mcp.enabled` turned off and on by a config reload. A unit row
-  keeps an absent `mcp.enabled` enabled. `agent-mcp.e2e.test.ts`' voice row under the default
-  config is adapted in place. The startup catalog switch is read by a launch before
-  `daemon.start()`: an agent can launch from assembly on (the schedule service starts there), so
-  the line is live, and the launch fails when the line follows "Enable tools" as upstream's does.
-  The injection switch is first set at listen, because no MCP URL exists before it. The plugin
-  provider runtime's catalog switch has no observable here.
-- **Retire when:** upstream gates the catalog apart from injection; delete the marker sites and
-  `native-tools-gate.ts`. Retiring by decision instead, with the room setting
-  `daemon.tools.enabled`, gives every agent the injected server.
-
 ## codex-foreground-release
 
 - **What:** the Codex session's single `activeForegroundTurnId` slot
   (`providers/codex-app-server-agent.ts`, with `agent-manager.ts`, `agent-sdk-types.ts` and
-  `provider-registry.ts`) is released on every path that ends a foreground turn, and every release wakes the
-  `startTurn` waiters through `flushForegroundTurnClearWaiters`. Two kinds of release exist.
-  The keyed `releaseForegroundTurn(turnId)` clears the slot only for the turn that owns it,
-  flushes the waiters and resolves the pending turn identification; interrupt, dispose and
-  force-cancel go through it. The direct clears set the slot to null and flush the waiters in
-  place: `handleTurnCompletedNotification` (normal completion, failure or interruption),
-  `handleUnexpectedTermination`, the `catch` of `startTurn` (a failed `turn/start` or a
-  cancelled start) and `close()`. A sync keeps the flush at every one of them. The fixes:
-  - **Teardown wait:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` for a held slot to
-    clear before refusing. A replace reaches `startTurn` milliseconds before the interrupted
+  `provider-registry.ts`) is released on every path that ends a foreground turn, and every release
+  wakes the `startTurn` waiters through `flushForegroundTurnClearWaiters`. Two kinds of release
+  exist. The keyed `releaseForegroundTurn(turnId)` clears the slot only for the turn that owns it,
+  so a stale id leaves a newer owner alone; it flushes the waiters and resolves the pending turn
+  identification, and dispose and force-cancel go through it. The direct clears set the slot to
+  null and flush the waiters in place: `clearForegroundTurn` (a turn's end),
+  `handleUnexpectedTermination`, the `catch` of `startTurn` (a failed `turn/start` or a cancelled
+  start) and `close()`. A sync keeps the flush at every one of them. The fixes:
+  - **Teardown wait:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` (10 s) for a held slot
+    to clear before refusing. A replace reaches `startTurn` milliseconds before the interrupted
     turn's teardown clears the slot, because the manager's force-cancel settles its run record
-    first. Every site that clears the slot flushes the waiters; a waiter that times out removes
-    itself.
-  - **Interrupt:** `interrupt()` splits into `interruptWithoutIdentifiedTurn` and
-    `interruptIdentifiedTurn`. The first resolves instead of throwing, matching the Claude and ACP
-    providers, and releases the slot it sampled; a throw leaves the manager reading the cancel as
-    unacknowledged, so it refuses every later stop and replace. The second releases through the
-    keyed path when Codex reports the turn already idle. #7525's interrupted-turn cleanup sweep
-    sits inside it.
+    first. A waiter that times out removes itself.
   - **Dispose:** `disposeClient()` emits `turn_failed` and releases the slot. A failed reconnect
     disposes the client, and a slot held past that refuses every later `startTurn`.
-  - **Force-cancel:** after its force-cancel, `cancelAgentRunNow` calls the session's optional
-    `releaseForegroundTurn(runTurnId)` before awaiting settlement, because the force-cancel
-    settles only the manager's record. The registry facade forwards the method:
-    `wrapSessionProvider` enumerates the session surface by hand, so a method it does not forward
-    never runs.
-- **One section:** the fixes cannot retire one at a time. Interrupt, dispose and force-cancel all
-  release through `releaseForegroundTurn`, and the direct clears flush on their own; both flush
-  the waiters the teardown wait adds. Without the wait the flushes wake nothing; without the
-  releases the wait times out against a turn that never ends.
-- **Known limits:** a turn Codex accepted (`turn/start` answered) but never announced
-  (`turn/started`) is not released. `interrupt()` first awaits
-  `pendingForegroundTurnIdentification.promise` while the foreground turn has no `currentTurnId`
-  (upstream's wait); nothing bounds it, since `TURN_START_TIMEOUT_MS` covers only the `turn/start`
-  response. `AgentManager.interruptSession` times out after `interruptSessionMs`, reads the
-  interrupt as not acknowledged, and `cancelAgentRunNow` returns `refused` (unless the run settled meanwhile) before the force-cancel
-  and its release. Stop, replace and reload refuse, and `startTurn` refuses once its wait runs
-  out. The slot clears when the turn ends (`turn/completed` or a failure), the client is
-  disposed, or the session closes. `interruptWithoutIdentifiedTurn`'s release runs only after
-  another path has resolved the identification with null, and each such path in code also
-  clears the slot or hands it to a newer turn, which the keyed release leaves alone; no real
-  sequence found leaves the sampled slot held there. What holds: the teardown wait, the keyed
-  release, the dispose release, and the force-cancel after an acknowledged interrupt, such as an
-  identified turn whose run does not settle in time. Issue
-  [#11316](https://github.com/getpaseo/paseo/issues/11316) reports the unidentified-turn wait and
-  the force-cancel slot on `main`; it does not cover `disposeClient`.
-- **Merge shape:** #9931's pending-start handshake (`pendingForegroundStart`) makes an
+  - **Force-cancel:** `forceSettleTimedOutRun` in `agent-manager.ts` calls the session's optional
+    `releaseForegroundTurn(runTurnId)` after its force-cancel and before awaiting settlement,
+    because the force-cancel settles only the manager's record; its log names `agent.id`. The
+    registry facade forwards the method: `wrapSessionProvider` enumerates the session surface by
+    hand, so a method it does not forward never runs.
+- **Interrupt is upstream's:** #12505 captures the accepted turn id (`acceptedTurnId`), sends
+  `turnId: ""` while a turn starts and escalates a second Stop to ending the app-server process.
+  The patch carries no interrupt code; keep upstream's interrupt settlement, retry and process
+  cleanup as they are.
+- **One section:** the remaining fixes retire together. Dispose and force-cancel release through
+  `releaseForegroundTurn` and the direct clears flush on their own; both wake the waiters the
+  teardown wait adds. Without the wait the flushes wake nothing; without the releases the wait
+  times out against a turn that never ends.
+- **Overlapping starts:** #9931's pending-start handshake (`pendingForegroundStart`) makes an
   `interrupt()` that arrives while `startTurn` is still preparing mark the start cancelled and
   wait for it. The teardown wait tracks `activeForegroundTurnId` only, so a second start that
-  overlaps one in flight still refuses, as upstream's does. #11152 (ACP, merged after v0.18.1)
-  changes `agent-manager.ts` and its tests; at v0.19.0 the force-cancel release still sits in
-  `cancelAgentRunNow` and its row passes.
-- **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel, a
-  disposed client and an interrupt of an accepted turn it never identified, and a replace waits
-  for the teardown. Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
-  [#4041](https://github.com/getpaseo/paseo/pull/4041) closed on 2026-11-28 through #11152, which
-  fixes ACP only, so Codex still needs this patch; retire the five fixes together.
-- **Tests:** upstream's `codex-app-server-agent.test.ts`, describe `Codex foreground teardown wait
-(replace path)` (each way the slot clears wakes a queued `startTurn`; a never-ending turn is
-  refused with no waiter kept; a refused `turn/start` frees it), `releases the foreground slot
-when the client is disposed`, and beside the interrupt rows `releases the foreground slot when
-no turn was ever identified`, `keeps the foreground slot when the turn was identified` and
-  `leaves the foreground slot to a newer turn that raced into it`; `agent-manager.test.ts`,
-  `cancelAgentRun force-cancel releases the session's foreground slot`; and
-  `provider-registry-wrap.test.ts` for the forward. The row `releases the foreground slot when no
-turn was ever identified` sets the slot with no pending identification, a state `startTurn`
-  never produces; the real sequence is `acknowledges interruption when the accepted turn
-terminates before identification`, where the turn ends.
+  overlaps one in flight still refuses, as upstream's does.
+- **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel and a
+  disposed client, and a replace waits for the teardown, so that the rows below pass on stock.
+  Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
+  [#4041](https://github.com/getpaseo/paseo/pull/4041) closed through #11152, which fixes ACP only.
+- **Tests:** `codex-app-server-agent.test.ts`, describe `Codex foreground teardown wait (replace
+path)` (each way the slot clears wakes a queued `startTurn`; a never-ending turn is refused with
+  no waiter kept; a refused `turn/start` frees it), `releases the foreground slot when the client
+is disposed` and `releases only the foreground turn that owns the slot` (the keyed release on
+  the public method, a stale id included); `agent-manager.test.ts`, `cancelAgentRun force-cancel
+releases the session's foreground slot`; and `provider-registry-wrap.test.ts`, `forwards every
+optional AgentSession method`.
 
 ## agent-send-interrupt
 
@@ -691,7 +642,9 @@ terminates before identification`, where the turn ends.
   `host-operations/index.airoom.test.ts` (omitted, each explicit value, the source identities,
   and a person's omitted send unset); and the CLI's `send.airoom.test.ts` through
   `createCli().parseAsync` (omitted agent send, each explicit value, a person's omitted send
-  unset). An omitted send to an archived agent is the omitted row of `mcp-server.test.ts`'
+  unset); its describe allows 30 s, because its first `parseAsync` loads the CLI cold. Top-level
+  `queue` sends go through the enqueue since #12431, where the agent fill never applies. An
+  omitted send to an archived agent is the omitted row of `mcp-server.test.ts`'
   `an agent-scoped $behavior send to an archived agent unarchives it and starts its turn`, and
   the remote route's three rows are `hosts.e2e.test.ts`' `remote %s agent send to an archived
 agent starts its turn`, both kept from the retired `archived-out-of-band-declines`.
@@ -909,6 +862,8 @@ nothing. There is no bypass flag; `force` keeps its meaning, a dirty tree's dele
   wait (`sendPreparedPromptToAgent` and `streamAfterRuntimeCollection`, each also after its load):
   an archived agent takes the archived-agent path (unarchive, or decline) or the prompt is refused,
   never loaded and run.
+- **The target** is the id `archive_agent` resolves from a prefix (#11920) before the guard runs,
+  and the guard reads that resolved id. Upstream's `waitingOn` count is not a refusal reason.
 - **`archive_workspace`** (`archiveByScope` with `guarded`) refuses while any non-internal agent of
   the workspace is unarchived, the caller included, naming each. It runs inside the checkout gate
   and never joins another caller's archive. It holds the workspace's admissions from before the
@@ -920,8 +875,9 @@ nothing. There is no bypass flag; `force` keeps its meaning, a dirty tree's dele
 Carry it through a sync by keeping those rules where upstream's archive, prompt-admission and
 create paths now live. Coverage: `agent/tools/paseo-tools.archive-guard.airoom.test.ts` drives a
 real `AgentManager` and storage through the tool catalog, and a test daemon through its agent
-and top-level MCP routes and the websocket; `mcp-server.test.ts`'s manager stub gains
-`waitForAgentClose` (marked).
+and top-level MCP routes and the websocket, its daemon row authenticating `/mcp/agents` with the
+local credential; `mcp-server.test.ts`'s manager stub gains `waitForAgentClose` (marked), and
+U's prefix case there reads the target before its agent-scoped archive (marked).
 
 Retire when upstream guards agent-scoped archives against live work with these rules and these
 tests pass without the patch.
@@ -1000,6 +956,11 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/190012.txt) ;;
         fastlane/metadata/android/en-US/changelogs/190013.txt) ;;
         fastlane/metadata/android/en-US/changelogs/190014.txt) ;;
+        # Added for v0.21.3: the four Android changelogs of the 0.21.3 cut.
+        fastlane/metadata/android/en-US/changelogs/210031.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210032.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210033.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210034.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;
@@ -1020,10 +981,10 @@ upstream_gate "$(git rev-parse upstream/main)" "$UPSTREAM_OID" "${UPSTREAM_TAG:-
 BASE=$(git merge-base HEAD "$UPSTREAM_OID")
 
 # PREVIOUS_TARGET is the pinned target of the previous sync, named under "Current upstream
-# sync" (v0.19.1 for the next one). Set A diffs from it, not from BASE: a tag cut from another
+# sync" (v0.21.3 for the next one). Set A diffs from it, not from BASE: a tag cut from another
 # release branch than the last target makes BASE older than that target, and the diff then
 # carries the previous release branch's own commits, files no patch owns.
-PREVIOUS_TARGET=a9a803be528e84971cfd31ea960f9bd9c1ee2c6d
+PREVIOUS_TARGET=78ce8ef31e010c3aaa8045b946b644d2a57e6db1
 
 # Set A: the files the fork changed, which is exactly what the patches own.
 git diff --name-only "$PREVIOUS_TARGET" HEAD -- packages/ | sort > /tmp/set-a.txt
@@ -1079,20 +1040,19 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-122 wakeup-each
+126 wakeup-each
  49 plugin-provider-extends
- 40 archive-guard
- 31 codex-foreground-release
+ 41 archive-guard
+ 23 codex-foreground-release
  16 provider-system-prompt-file
  16 interrupted-turn-tasks
  14 compact-reserves-turn
  10 agent-send-interrupt
   9 plugin-acp-startup-stderr
-  9 native-tools-injection-independent
   2 detached-arg
 ```
 
-318 sites under 11 names.
+306 sites under 10 names.
 
 Then merge and verify:
 
@@ -1148,7 +1108,6 @@ vt src/server/agent/tools/paseo-tools.archive-guard.airoom.test.ts
 vt src/server/agent/finish-subscriptions/finish-subscriptions.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/observation-stream.airoom.test.ts
 vt src/server/agent/finish-subscriptions/internal/report-tracker.airoom.test.ts
-vt src/server/native-tools-gate.airoom.test.ts
 vt src/server/agent/host-operations/index.airoom.test.ts
 vt src/server/agent/providers/claude/agent.interrupted-turn-tasks.airoom.test.ts
 # Upstream's suites for patched files: where a patch contradicting upstream intent shows.

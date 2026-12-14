@@ -224,7 +224,7 @@ export async function runSendCommand(
       images,
       sourceAgentId,
       // AIROOM-PATCH(agent-send-interrupt): an agent's send interrupts unless it asks for
-      // queue or steer, and goes out explicit, so the receiving daemon's agent default (queue)
+      // queue or steer, and goes out explicit, so the receiving daemon's agent default (steer)
       // never applies. A person's omitted send stays unset, and the daemon interrupts it.
       activeTurnBehavior: options.behavior ?? (sourceAgentId ? "interrupt" : undefined),
     });

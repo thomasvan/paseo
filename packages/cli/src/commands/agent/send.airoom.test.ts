@@ -31,7 +31,8 @@ async function send(args: string[]): Promise<SendMessageOptions | undefined> {
   return sendAgentMessage.mock.calls[0]![2];
 }
 
-describe("paseo send active-turn behavior", () => {
+// The first parseAsync loads the CLI's command modules cold, which can take past the 5 s default.
+describe("paseo send active-turn behavior", { timeout: 30_000 }, () => {
   beforeEach(() => {
     sendAgentMessage.mockClear();
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
@@ -43,7 +44,7 @@ describe("paseo send active-turn behavior", () => {
   });
 
   // An agent sender (PASEO_AGENT_ID set) interrupts unless it asks for queue or steer, and the
-  // behavior goes out explicitly, so the receiving daemon's agent default (queue) never applies.
+  // behavior goes out explicitly, so the receiving daemon's agent default (steer) never applies.
   it("an agent's send with no --behavior sends activeTurnBehavior interrupt", async () => {
     vi.stubEnv("PASEO_AGENT_ID", "agent-a");
 

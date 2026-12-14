@@ -6,12 +6,21 @@ export type FinishObservationResult = WaitForFinishResult & {
   workChanged?: true;
   /** The child already reported to its caller at the end of this turn with no further tool work. */
   reportedToCaller?: boolean;
+  /** The completed turn was started and run solely from finish/status notifications. */
+  notificationOnly?: true;
   /** AIROOM-PATCH(wakeup-each): a turn was observed after the previous terminal and before this one. */
   turnObserved?: boolean;
 };
 
+/** How long a child's permission request is held back while a plugin may answer it. */
+export const PERMISSION_NOTICE_GRACE_MS = 20_000;
+
 /** Coalesces duplicate checkpoints and retains terminal results while delivery is pending. */
-export function createObservationBuffer(signal: AbortSignal) {
+export function createObservationBuffer(
+  signal: AbortSignal,
+  holdPermissionNotices?: () => boolean,
+) {
+  const holdUntil = new Map<string, number>();
   const delivered = new Set<string>();
   const permissions = new Map<string, FinishObservationResult>();
   const resolvedBeforeInitial = new Set<string>();
@@ -49,8 +58,12 @@ export function createObservationBuffer(signal: AbortSignal) {
   function push(result: FinishObservationResult): void {
     if (result.status === "timeout") return;
     if (result.status === "permission") {
-      for (const request of result.final?.pendingPermissions ?? [])
-        if (!delivered.has(request.id)) permissions.set(request.id, result);
+      for (const request of result.final?.pendingPermissions ?? []) {
+        if (delivered.has(request.id)) continue;
+        permissions.set(request.id, result);
+        if (!holdUntil.has(request.id))
+          holdUntil.set(request.id, Date.now() + PERMISSION_NOTICE_GRACE_MS);
+      }
     } else {
       // AIROOM-PATCH(wakeup-each)
       const last = terminals.at(-1);
@@ -111,6 +124,8 @@ export function createObservationBuffer(signal: AbortSignal) {
       if (initialPending) resolvedBeforeInitial.add(id);
       delivered.delete(id);
       permissions.delete(id);
+      holdUntil.delete(id);
+      wake?.();
     },
     fail(error: unknown) {
       failure = error;
@@ -121,10 +136,24 @@ export function createObservationBuffer(signal: AbortSignal) {
       while (true) {
         signal.throwIfAborted();
         const first = permissions.entries().next().value;
+        if (first && holdPermissionNotices?.()) {
+          const remaining = (holdUntil.get(first[0]) ?? 0) - Date.now();
+          if (remaining > 0) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              timer = setTimeout(resolve, remaining);
+            });
+            clearTimeout(timer);
+            wake = undefined;
+            continue;
+          }
+        }
         if (first) {
           for (const request of first[1].final?.pendingPermissions ?? []) {
             delivered.add(request.id);
             permissions.delete(request.id);
+            holdUntil.delete(request.id);
           }
           return first[1];
         }
