@@ -24,7 +24,9 @@ file once.
 
 - `wakeup-each`: in `finish-subscriptions/index.ts`, `createFinishSubscriptions`' nested `suppressed`
   (`return !parented(record, result)`), and, nested in its `run`, `writeGateOpen`, `openGate` and
-  `turnObserved`, and the `rearms: boolean` member of the return type of `decide`; in
+  `turnObserved`, the `rearms: boolean` member of the return type of `decide`, and the hunk of
+  `run` that reindents the closure initializer of `current` (#13284's, which the formatter
+  reflows under the fork's wider type, its `rearms` and `rearmId` members marked); in
   `internal/observation-buffer.ts`, the doc comment of `createObservationBuffer`, the
   `consumedTurns` read in its `next`, its nested `see` and its returned `state()`; in
   `internal/observation-stream.ts`, the `state()` of the object `openFinishObservation` returns; in
@@ -92,27 +94,31 @@ the markers.
 
 ## Current upstream sync
 
-`airoom/patches` carries upstream tag `v0.21.3` (commit
-`78ce8ef31e010c3aaa8045b946b644d2a57e6db1`, tag object `001759388073c671161dde5006ae008a56b25d2e`),
+`airoom/patches` carries upstream tag `v0.21.5` (commit
+`64cadf189b75995e11d61016ea9b2ec940967a97`, tag object `3c8ea70c93c7df3b00e6c29051fa237f0d342297`),
 merged by its OID into the previous sync commit. The gate admits it by the release-tag path over
-`29bb54dfe`: `git cherry` marks four commits of the tag `+`, the changelog commits `9df4e6e31`
-(both changelogs) and `6b508ef2a` (both changelogs and the four 0.21.3 Android changelogs,
-release notes only), the cut `079fa8d18`, whose only new files are the four Android changelogs the
-gate lists for v0.21.3 and whose every other line is a `version` or `@getpaseo/*` pin, and
-`78ce8ef31`, which changes only `nix/npm-deps.hash`. The next sync's `PREVIOUS_TARGET` is
-`78ce8ef31`.
+`29bb54dfe`: `git cherry` marks thirteen commits of the tag `+`. Four are v0.21.3's. Of the nine new ones, the changelog commits `a62ddd1e9` and
+`2277e1947` change only both changelogs; the cuts `1b94bf4a0` and `7c15f21ed` add only the eight
+Android changelogs the gate lists for v0.21.5 and otherwise change only `version` and
+`@getpaseo/*` pins; `f2d793000` and `64cadf189` change only `nix/npm-deps.hash`; and three are
+admitted by OID: `d1ceeb55b` (#13332, a release-script timeout, `docs/` and `scripts/` only, main
+`96fcd934d` in other context lines), `ec1ff591c` (#13427, main `c27ea5dde` in other context
+lines: main's route is `/_internal/mcp/agents`) and `fb194e60e` (the `createPaseoMcpServer` helper
+#13427 needs, byte for byte main's, which main carries inside #11988). The next sync's
+`PREVIOUS_TARGET` is `64cadf189`.
 
-Three upstream rows fail at v0.21.3 on stock as on this branch: `daemon-restart-resume.e2e.test.ts`'
-`host restart recovery settings (enabled=true)`, and its `Stop holds the queue and its finish
-notice across a restart until the next prompt`, which expects a person's prompt to carry a held
-agent message that #11915 leaves in the queue; and `hosts.e2e.test.ts`' `a 50 MiB timeline crosses
-a routed host without dropping content or the route`, which times out at 30 s.
-`daemon-restart-resume.e2e.test.ts`' `createBusyAgent` waits 15 s for a held turn to be stored
-`running` and misses it now and then, on stock as here, failing whichever of its rows it serves.
+One upstream row fails at v0.21.5 on stock as on this branch: `daemon-restart-resume.e2e.test.ts`'
+`Stop holds the queue and its finish notice across a restart until the next prompt`, which expects
+a person's prompt to carry a held agent message that #11915 leaves in the queue. `daemon-restart-resume.e2e.test.ts`' `createBusyAgent` waits 15 s for a held
+turn to be stored `running` and misses it now and then, on stock as here, failing whichever of its
+rows it serves.
 
 Since #12599 `/mcp/agents` refuses a request without a bearer, so the room's seats reach the
-Paseo tools through Paseo's own injection (`daemon.tools.enabled: true`), and this sync retired
-`native-tools-injection-independent`, whose only effect was with injection off. Upstream #12505
+Paseo tools through Paseo's own injection (`daemon.tools.enabled: true`); the v0.21.3 sync retired
+`native-tools-injection-independent`, whose only effect was with injection off. Since #13427 a
+Claude seat takes those tools in process, through an SDK MCP server over the same caller-scoped
+catalog (`createPaseoMcpServer`), and mints no `/mcp/agents` bearer; other providers keep their
+delivery. Upstream #12505
 fixed the unidentified-turn interrupt `codex-foreground-release` carried, and its other parts
 stay.
 
@@ -130,7 +136,7 @@ also a batch a transient dispatch error or run-start timeout cut off), which
 `compact-reserves-turn` keeps from happening for a compaction. Finish notices enqueue as `steer`
 since #11915, so a notice joins a running caller turn whose provider can steer.
 
-Two tags say "remove after 2027-01-17", both unchanged at v0.21.3: `COMPAT(detachedCreate)` in
+Two tags say "remove after 2027-01-17", both unchanged at v0.21.5: `COMPAT(detachedCreate)` in
 `agent/create-agent/intent.ts` and `COMPAT(nestedCreateAgentPlacement)` in
 `agent/tools/paseo-tools.ts`, upstream's only route to an agent-scoped detached create. A target past that date may delete either; read both before the
 merge, and see `detached-arg` for what it must do first.
@@ -150,7 +156,7 @@ merge, and see `detached-arg` for what it must do first.
 | [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 | [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                                                                                  |
 
-Ten patches, 306 marker sites.
+Ten patches, 309 marker sites.
 
 ## Where the tests live
 
@@ -331,7 +337,10 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     turn needed; while the gate waits, any other terminal of a child that is not archived is
     silent and the watch stays armed. Archive state comes from storage through the
     `childArchived` dependency (`bootstrap.ts`), because the live closed payload carries
-    `archivedAt: null`; a remote child is archived only when its payload says so.
+    `archivedAt: null`; a remote child is archived only when its payload says so. A closure
+    notice (#13284: the child was archived or deleted before the caller's queued message reached
+    it, `undeliveredReason` on the record) ends its watch as upstream's does and never re-arms; a
+    caller that also holds a re-armed watch on that child hears that watch's `was closed` too.
   - **The buffer** (`internal/observation-buffer.ts`) queues terminals first in, first out, and
     stamps each with whether a turn came between it and the one before, so two finishes inside
     one acknowledgement window both arrive and a repeated terminal is recognised. Upstream's
@@ -402,6 +411,8 @@ carries adapted assertions and fork rows; a sync runs it by hand too. See `Sync 
     event does not overwrite the latest state;
   - the buffer keeps a queue, not one slot, and a `workChanged` entry never takes a turn's stamp;
     upstream's permission-notice hold (#12625) sits beside the queue, not in place of it;
+  - a closure record (`undeliveredReason`) takes no follow and holds its pre-decided notice, so
+    `following` is optional and re-created by each re-arm;
   - `run` starts the gate waiting only when every captured record awaits, drops a gated terminal
     of a child that is not archived unless the cycle follows, passes `following` a serialized,
     abort-checked store, re-arms on a settled `finished` (delivered, the limit's, or left silent
@@ -463,6 +474,12 @@ intent and retries the ordinary finish notification` (one record, awaiting a tur
 removal after dispatch acknowledgment retries only storage, preserving the accepted outcome`
     (a predecessor and a queued candidate recovered as one group, so the re-arm's removal is the
     one that fails).
+  - `finish-subscriptions.test.ts`, #13284's describe `undelivered queued prompt closure
+notifications`: `reopen accept preserves in-flight undelivered notices, and restart restores
+active + multiple undelivered watches without coalescing` (the reopened turn's `finished`) and
+    `storage failure during clearRecipient still settles queued and active predecessor watches
+without blocking` (a `was closed` of a child that is not archived): the closure records end and
+    one record stays, awaiting a turn.
   - `finish-subscriptions.test.ts`, the describe `a child that ends its turn with work pending`:
     `reports the turn end at once with its pending work, then the final finish` (re-armed, no
     `followingSince`, a third wait, nothing pinned) beside `a child the caller does not own is
@@ -919,6 +936,15 @@ upstream_gate() {
     echo "REFUSE $target: $base..$target holds a merge commit"; return 1; }
   while read -r sign oid; do
     [ "$sign" = + ] || continue
+    case "$oid" in
+      # Tag-only commits read against their main counterparts (the fork PR records each read):
+      # full OIDs, so a rewritten commit is refused again.
+      # v0.21.5: #13332's backport (main 96fcd934d), #13427's (main c27ea5dde), and its
+      # createPaseoMcpServer helper (on main inside #11988).
+      d1ceeb55b1e5334bcbb14550a395a3068e38fbbb) continue ;;
+      ec1ff591c0d16fb11191b6d924c9d63f8a995945) continue ;;
+      fb194e60e690ee8589c6c6fe316b362b5ae78307) continue ;;
+    esac
     while IFS= read -r -d '' path; do
       case "$path" in
         # Release metadata: literal paths, no wildcards, so adding one takes an edit.
@@ -961,6 +987,15 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/210032.txt) ;;
         fastlane/metadata/android/en-US/changelogs/210033.txt) ;;
         fastlane/metadata/android/en-US/changelogs/210034.txt) ;;
+        # Added for v0.21.5: the Android changelogs of the 0.21.4 and 0.21.5 cuts.
+        fastlane/metadata/android/en-US/changelogs/210041.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210042.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210043.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210044.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210051.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210052.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210053.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/210054.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;
@@ -981,10 +1016,10 @@ upstream_gate "$(git rev-parse upstream/main)" "$UPSTREAM_OID" "${UPSTREAM_TAG:-
 BASE=$(git merge-base HEAD "$UPSTREAM_OID")
 
 # PREVIOUS_TARGET is the pinned target of the previous sync, named under "Current upstream
-# sync" (v0.21.3 for the next one). Set A diffs from it, not from BASE: a tag cut from another
+# sync" (v0.21.5 for the next one). Set A diffs from it, not from BASE: a tag cut from another
 # release branch than the last target makes BASE older than that target, and the diff then
 # carries the previous release branch's own commits, files no patch owns.
-PREVIOUS_TARGET=78ce8ef31e010c3aaa8045b946b644d2a57e6db1
+PREVIOUS_TARGET=64cadf189b75995e11d61016ea9b2ec940967a97
 
 # Set A: the files the fork changed, which is exactly what the patches own.
 git diff --name-only "$PREVIOUS_TARGET" HEAD -- packages/ | sort > /tmp/set-a.txt
@@ -1040,7 +1075,7 @@ Read the control flow around the lines it prints against _Re-applying_ in `wakeu
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
-126 wakeup-each
+129 wakeup-each
  49 plugin-provider-extends
  41 archive-guard
  23 codex-foreground-release
@@ -1052,7 +1087,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   2 detached-arg
 ```
 
-306 sites under 10 names.
+309 sites under 10 names.
 
 Then merge and verify:
 
@@ -1074,7 +1109,8 @@ npm run typecheck             # the whole workspace: the app and desktop break t
 # Every test run goes through vt, which refuses a call that names no existing test
 # file (vitest reads a stray argument as a filter and runs the whole workspace) and
 # gives each run scratch homes, so no run reaches the live ~/.paseo, Claude history,
-# tmpfs or local speech models. Never call vitest any other way here.
+# tmpfs or local speech models. Never call vitest any other way here. The binary is the root's
+# (no workspace installs its own); the config is the current directory's.
 vt() {
   local a f=0
   for a in "$@"; do
@@ -1091,7 +1127,7 @@ vt() {
   env -u PASEO_AGENT_ID -u PASEO_AGENT_CWD \
     PASEO_HOME="$scratch/paseo-home" CLAUDE_CONFIG_DIR="$scratch/claude" \
     TMPDIR="$scratch/tmp" HOME="$scratch/home" PASEO_LOCAL_MODELS_DIR="$scratch/local-models" \
-    ./node_modules/.bin/vitest run "$@"
+    "$(git rev-parse --show-toplevel)/node_modules/.bin/vitest" run "$@"
 }
 
 # Plugin startup diagnostics, through the root config.
