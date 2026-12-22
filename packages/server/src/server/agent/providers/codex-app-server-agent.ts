@@ -6379,7 +6379,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       return false;
     }
     this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
+    // AIROOM-PATCH(codex-foreground-release): discard echo correlations for the released turn.
+    this.pendingSubmissions = [];
     this.currentTurnId = null;
     this.acceptedTurnId = null;
     this.flushForegroundTurnClearWaiters();
