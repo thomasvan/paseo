@@ -43,9 +43,13 @@ function agent(id: string): ManagedAgent {
 function recordingAgentSubscriptions() {
   const subscriptions = createAgentSubscriptions({
     store: createMemoryAgentSubscriptionStore(),
-    messages: () => {
-      throw new Error("No delivery before start");
-    },
+    messages: () => ({
+      onEnqueued: () => () => undefined,
+      onChange: () => () => undefined,
+      enqueue: async () => {
+        throw new Error("No delivery before start");
+      },
+    }),
     callerIsActive: async () => true,
     serverId: "test-server",
     logger: createTestLogger(),

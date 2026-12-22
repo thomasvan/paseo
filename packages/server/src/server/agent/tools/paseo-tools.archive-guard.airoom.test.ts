@@ -1,14 +1,14 @@
 // AIROOM-PATCH coverage (archive-guard)
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
+import { createTempDir } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createTestPaseoDaemon } from "../../test-utils/paseo-daemon.js";
 import { DaemonClient } from "../../test-utils/daemon-client.js";
@@ -165,17 +165,6 @@ class GuardStorage extends AgentStorage {
   }
 }
 
-const dirs: string[] = [];
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
-async function tempDir(prefix: string): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
-  dirs.push(dir);
-  return dir;
-}
-
 interface Workspace {
   workspaceId: string;
   cwd: string;
@@ -186,7 +175,7 @@ interface Workspace {
 }
 
 async function createHarness() {
-  const root = await tempDir("archive-guard-");
+  const root = await createTempDir("archive-guard-");
   const storage = new GuardStorage(join(root, "agents"), logger);
   const client = new GuardClient();
   const manager = new AgentManager({ clients: { claude: client }, registry: storage, logger });
@@ -227,7 +216,7 @@ async function createHarness() {
     (await catalog(callerAgentId)).executeTool(name, args);
 
   async function addWorkspace(workspace: Partial<Workspace> & { workspaceId: string }) {
-    const cwd = workspace.cwd ?? (await tempDir(`ws-${workspace.workspaceId}-`));
+    const cwd = workspace.cwd ?? (await createTempDir(`ws-${workspace.workspaceId}-`));
     workspaces.push({ kind: "directory", ...workspace, cwd });
     return cwd;
   }
@@ -851,7 +840,7 @@ describe("unguarded archives", () => {
       agentClients: createTestAgentClients(),
       pluginsEnabled: false,
     });
-    const cwd = await tempDir("archive-guard-daemon-");
+    const cwd = await createTempDir("archive-guard-daemon-");
     const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
     const mcp = async (callerAgentId?: string) => {
       const url = new URL(`http://127.0.0.1:${daemon.port}/_internal/mcp/agents`);

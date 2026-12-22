@@ -31,7 +31,13 @@ const daemon = await createTestPaseoDaemon({
       String(prompt).includes("HOLD_CHILD") ? held.promise : Promise.resolve(),
   }),
 });
-process.send({ port: daemon.port, paseoHome: daemon.paseoHome, cwd: daemon.workDir });
+process.send({
+  port: daemon.port,
+  paseoHome: daemon.paseoHome,
+  cwd: daemon.workDir,
+  // Fork: upstream's fixture lacks it, and the agent MCP route answers Unauthorized without it.
+  ownerEndpoint: daemon.ownerEndpoint,
+});
 process.on("message", (message) => {
   if (message === "finish") held.resolve();
   if (message === "release-resume") resumeReleased.resolve();
