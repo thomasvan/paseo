@@ -2074,6 +2074,8 @@ function createToolCatalog(
           );
       const result = await workspaceArchive.archive({
         requestId: "mcp:archive_workspace",
+        // AIROOM-PATCH(archive-guard): force never bypasses an agent-scoped refusal.
+        guarded: Boolean(callerAgentId),
         force,
         ...(callerAgentId ? { actorAgentId: callerAgentId } : {}),
         scope: { kind: "workspace", workspaceId: workspace.workspaceId },

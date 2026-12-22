@@ -44,7 +44,9 @@ export interface ArchiveDependencies {
   github: ForgeService;
   workspaceGitService: Pick<WorkspaceGitService, "invalidateWorktrees" | "scheduleRefreshForCwd">;
   projectConfigStore: Pick<ProjectConfigStore, "read">;
-  agentManager: Pick<AgentManager, "listAgents" | "getAgent" | "archiveAgent" | "archiveSnapshot">;
+  // AIROOM-PATCH(archive-guard): upstream adapters need the hold only for guarded calls.
+  agentManager: Pick<AgentManager, "listAgents" | "getAgent" | "archiveAgent" | "archiveSnapshot"> &
+    Partial<Pick<AgentManager, "holdWorkspaceAdmissions">>;
   agentStorage: Pick<AgentStorage, "listByWorkspace">;
   // Resolves the worktree at a path to its workspaceId for archive-by-path. The
   // path uniquely identifies a worktree workspace; this is a directory lookup for
@@ -147,7 +149,8 @@ export async function archiveWorkspaceContents(
   dependencies: ArchiveWorkspaceContentsDependencies,
   workspaceId: string,
   archivedAt = new Date().toISOString(),
-  options?: { actorAgentId?: string },
+  // AIROOM-PATCH(archive-guard)
+  options?: { actorAgentId?: string; failClosed?: boolean },
 ): Promise<Set<string>> {
   const archivedAgents = new Set<string>();
 
@@ -162,6 +165,8 @@ export async function archiveWorkspaceContents(
   try {
     storedRecords = await dependencies.agentStorage.listByWorkspace(workspaceId);
   } catch (error) {
+    // AIROOM-PATCH(archive-guard): an incomplete list cannot authorize deletion.
+    if (options?.failClosed) throw error;
     dependencies.sessionLogger?.warn(
       { err: error, workspaceId },
       "Failed to list stored agents during workspace archive; continuing",
@@ -200,6 +205,8 @@ export async function archiveWorkspaceContents(
   for (const [index, result] of agentResults.entries()) {
     const agentId = agentIdsToArchive[index]!;
     if (result.status === "rejected") {
+      // AIROOM-PATCH(archive-guard)
+      if (options?.failClosed) throw result.reason;
       dependencies.sessionLogger?.warn(
         { err: result.reason, workspaceId, agentId },
         "Workspace archive teardown step failed; continuing",

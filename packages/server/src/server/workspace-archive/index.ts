@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
 
+// AIROOM-PATCH(archive-guard)
+import { WorkspaceArchiveRefusedError } from "../agent/archive-guard.js";
+
 import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
 
 import { createRealpathAwarePathMatcher } from "../../utils/path.js";
@@ -73,6 +76,8 @@ export interface WorkspaceArchiveRequest {
   force?: boolean;
   requestId: string;
   actorAgentId?: string;
+  // AIROOM-PATCH(archive-guard): agent-scoped refusal is independent of force.
+  guarded?: boolean;
   // Aborting cancels the archive at its next checkpoint. Removing the backing directory is the
   // point of no return: once it starts the archive completes.
   signal?: AbortSignal;
@@ -275,7 +280,8 @@ export function createWorkspaceArchive(
 
     checkpoint();
 
-    const runArchive = async (): Promise<WorkspaceArchiveRunResult> => {
+    // AIROOM-PATCH(archive-guard): run under the admissions hold when guarded.
+    const runUnguarded = async (): Promise<WorkspaceArchiveRunResult> => {
       checkpoint();
       const target = await resolveArchiveTarget(dependencies, request.scope);
       const targetWorkspaceIds = target.workspaceIds;
@@ -338,6 +344,8 @@ export function createWorkspaceArchive(
             requestId: request.requestId,
             checkpoint,
             archivedAt,
+            // AIROOM-PATCH(archive-guard): teardown must fail before backing disposal.
+            failClosed: request.guarded,
             ...(request.actorAgentId ? { actorAgentId: request.actorAgentId } : {}),
           },
         );
@@ -374,6 +382,11 @@ export function createWorkspaceArchive(
         }
       }
     };
+
+    // AIROOM-PATCH(archive-guard): each caller checks inside the backing gate.
+    const runArchive = request.guarded
+      ? () => runGuardedArchive(dependencies, request.scope, runUnguarded)
+      : runUnguarded;
 
     const backingKey = dependencies.workspaceArchiveOperations
       ? await resolveScopeBackingKey(dependencies, request.scope)
@@ -495,6 +508,44 @@ export function createWorkspaceArchive(
   }
 
   return { inspect, archive, archiveSet };
+}
+
+/**
+ * AIROOM-PATCH(archive-guard): hold the workspace's admissions, refuse while any non-internal
+ * agent of it is unarchived, and run the archive under the hold. A refusal touches nothing.
+ */
+async function runGuardedArchive(
+  dependencies: ArchiveDependencies,
+  scope: ArchiveScope,
+  runArchive: () => Promise<WorkspaceArchiveRunResult>,
+): Promise<WorkspaceArchiveRunResult> {
+  if (scope.kind !== "workspace") throw new Error("A guarded archive names one workspace");
+  const hold = dependencies.agentManager.holdWorkspaceAdmissions;
+  if (!hold) throw new Error("A guarded archive needs the workspace admission hold");
+  const release = await hold.call(dependencies.agentManager, scope.workspaceId);
+  try {
+    const stored = await dependencies.agentStorage.listByWorkspace(scope.workspaceId);
+    const records = new Map(stored.map((record) => [record.id, record]));
+    const unarchived = new Map<string, string>();
+    for (const record of stored) {
+      if (record.archivedAt || record.internal) continue;
+      unarchived.set(record.id, record.title ?? "untitled");
+    }
+    for (const agent of dependencies.agentManager.listAgents({ includeInternal: true })) {
+      if (agent.internal || agent.workspaceId !== scope.workspaceId) continue;
+      if (records.get(agent.id)?.archivedAt) continue;
+      unarchived.set(agent.id, `${agent.config.title ?? "untitled"}, ${agent.lifecycle}`);
+    }
+    if (unarchived.size > 0) {
+      throw new WorkspaceArchiveRefusedError(
+        scope.workspaceId,
+        Array.from(unarchived, ([id, detail]) => `${id} (${detail})`),
+      );
+    }
+    return await runArchive();
+  } finally {
+    release();
+  }
 }
 
 async function disposeBackingAfterRecordArchive(input: {
@@ -724,6 +775,8 @@ async function archiveTargetRecords(
     checkpoint: () => void;
     archivedAt: string;
     actorAgentId?: string;
+    // AIROOM-PATCH(archive-guard)
+    failClosed?: boolean;
   },
 ): Promise<{ archivedAgents: Set<string>; archivedWorkspaceIds: string[] }> {
   const archivedAgents = new Set<string>();
@@ -735,7 +788,8 @@ async function archiveTargetRecords(
         dependencies,
         workspaceId,
         options.archivedAt,
-        options.actorAgentId ? { actorAgentId: options.actorAgentId } : undefined,
+        // AIROOM-PATCH(archive-guard)
+        { actorAgentId: options.actorAgentId, failClosed: options.failClosed },
       );
       // Agents and terminals are down, the record is not: an abort here leaves the workspace
       // listed, and cancellation restores agents carrying this operation stamp.
@@ -754,6 +808,8 @@ async function archiveTargetRecords(
     } else if (result.reason instanceof WorkspaceArchiveCanceledError) {
       throw result.reason;
     } else {
+      // AIROOM-PATCH(archive-guard): a failed teardown cannot authorize disposal.
+      if (options.failClosed) throw result.reason;
       dependencies.sessionLogger?.warn(
         { err: result.reason, requestId: options.requestId },
         "archiveByScope workspace teardown failed; continuing",
