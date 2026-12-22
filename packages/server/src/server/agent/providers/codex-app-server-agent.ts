@@ -6301,30 +6301,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.finishInterruptedTurn();
   }
 
-  // AIROOM-PATCH(codex-foreground-release): a force-canceled run settles
-  // the manager's run record, but nothing on that
-  // path clears this session's foreground slot. The slot is released only when
-  // Codex reports the turn ended, and a force-cancel happens precisely because
-  // it did not. startTurn then refuses every prompt, so the only repair is
-  // killing the app-server process.
-  //
-  // Release only the slot the cancel targeted. turnId is this session's own
-  // createTurnId() value, so a mismatch means a newer turn owns the slot and
-  // keeps it.
-  releaseForegroundTurn(turnId: string): boolean {
-    if (!turnId || this.activeForegroundTurnId !== turnId) {
-      return false;
-    }
-    this.activeForegroundTurnId = null;
-    // AIROOM-PATCH(codex-foreground-release): discard echo correlations for the released turn.
-    this.pendingSubmissions = [];
-    this.currentTurnId = null;
-    this.acceptedTurnId = null;
-    this.pendingForegroundTurnIdentification?.resolve(null);
-    this.pendingForegroundTurnIdentification = null;
-    return true;
-  }
-
   stopBackgroundWork(id: string): Promise<void> {
     return this.background.stopItem(id);
   }
@@ -6534,20 +6510,15 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.runningShellTurnIds.clear();
     const client = this.client;
     this.connectionState = "disconnected";
-    // AIROOM-PATCH(codex-foreground-release): a disposed client cannot own a
-    // live turn, so release the foreground slot
-    // with it. Without this, a failed reconnect clears the native turn id and
-    // leaves activeForegroundTurnId held forever, and every later startTurn
-    // refuses with "A foreground turn is already active". close() already
-    // clears the slot before disposing, so this is a no-op on that path.
-    const disposedForegroundTurnId = this.activeForegroundTurnId;
-    if (disposedForegroundTurnId) {
+    // AIROOM-PATCH(codex-foreground-release): a start that passed connect() before its process
+    // died can take the slot on a reconnect that then fails. Nothing else ends that turn.
+    if (this.activeForegroundTurnId) {
       this.emitEvent({
         type: "turn_failed",
         provider: CODEX_PROVIDER,
         error: "Codex client was disposed while a foreground turn was active",
       });
-      this.releaseForegroundTurn(disposedForegroundTurnId);
+      this.clearForegroundTurn();
     }
     this.currentTurnId = null;
     if (client) {

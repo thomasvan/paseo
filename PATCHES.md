@@ -22,9 +22,6 @@ hunk by the declaration it changes, and each unmarked declaration, whether or no
 another declaration's marker. Entries are grouped by patch and name each declaration in full, the
 file once.
 
-- `codex-foreground-release`: `AgentSession.releaseForegroundTurn` in `agent-sdk-types.ts`;
-  `wrapSessionProvider` in `provider-registry.ts` (its `releaseForegroundTurn` forward);
-  `ControlledInterruptSession.heldForegroundTurnId` in `agent-manager.test.ts`.
 - `compact-reserves-turn`: in `providers/codex-app-server-agent.ts`,
   `CodexAppServerAgentSession.flushRootTurnAnnouncementWaiters`, in the return type of
   `CodexAppServerAgentSession.tryHandleOutOfBand` the `startsTurn?: boolean` member and the `run`
@@ -44,7 +41,8 @@ file once.
   `ClaudeAgentSession.unboundShellTaskInterrupt` (the marker sits above the property before them).
 - Test-only: the imports a marked test needs, in `mcp-server.test.ts` (from
   `./providers/pi/agent.js` and `./providers/pi/test-utils/fake-pi.js`) and in
-  `providers/codex-app-server-agent.test.ts` (from `../../test-utils/agent-messages.js`); and the
+  `providers/codex-app-server-agent.test.ts` (from `../../test-utils/agent-messages.js`,
+  `node:crypto` and `node:fs/promises`); and the
   fork guards of _Where the tests live_: the test "refuses a manual run while a scheduled claim is in flight" in
   the describe "ScheduleService" of `schedule/service.test.ts`; in `mcp-server.test.ts`, the `it`
   "excludes an archived agent that is also live from list_agents" in the describe "agent snapshot
@@ -91,16 +89,16 @@ for a compaction.
 
 ## The patches
 
-| Patch                                                         | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                                         |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`codex-foreground-release`](#codex-foreground-release)       | a Codex session's foreground slot is released on a forced cancel and a disposed client        | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), whose unidentified-turn interrupt #12505 fixes; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed |
-| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                           |
-| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                 |
-| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                             |
-| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                                                                                                                                  |
-| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                | fork only; not offered upstream                                                                                                                                                                                                                  |
-| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                                                                                                                                  |
-| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                                                                                                                                  |
+| Patch                                                         | What it fixes                                                                                  | Upstream                                                                                                                         |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [`codex-foreground-release`](#codex-foreground-release)       | a turn started on a Codex reconnect that then fails ends, instead of holding the agent running | fork only; not offered upstream                                                                                                  |
+| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                            | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                           |
+| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                  | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open |
+| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost  | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                             |
+| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                               | fork only; not offered upstream                                                                                                  |
+| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                 | fork only; not offered upstream                                                                                                  |
+| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                   | fork only; not offered upstream                                                                                                  |
+| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                        | fork only; not offered upstream                                                                                                  |
 
 Eight patches; _Sync procedure_ holds the marker manifest.
 
@@ -139,31 +137,19 @@ rows, and `agent-mcp.e2e.test.ts`, whose offline cases guard the agent MCP route
 
 ## codex-foreground-release
 
-- **What:** a Codex session's single `activeForegroundTurnId` slot is released when its client is
-  disposed or its run is force-cancelled; a slot held past either refuses every later `startTurn`.
-  Both go through `releaseForegroundTurn(turnId)` in `providers/codex-app-server-agent.ts`, which
-  clears the slot only for the turn that owns it, so a stale id leaves a newer owner alone. It also
-  empties `pendingSubmissions`, upstream's match of a user-message echo to its prompt (#13571), as
-  upstream's own clears do: a prompt left there would be matched to a later turn's echo.
-  - **Dispose:** `disposeClient()` emits `turn_failed` and releases the slot.
-  - **Force-cancel:** `forceSettleTimedOutRun` in `agent-manager.ts` calls the session's optional
-    `releaseForegroundTurn(runTurnId)` after its force-cancel and before awaiting settlement,
-    because the force-cancel settles only the manager's record. The registry facade forwards the
-    method: `wrapSessionProvider` enumerates the session surface by hand, so a method it does not
-    forward never runs.
-- **Interrupt is upstream's:** `interrupt()` returns only once the turn has settled and the slot is
-  clear, a replace that Codex does not settle within `INTERRUPT_SESSION_TIMEOUT_MS` is refused, and
-  a second Stop ends the app-server process (#12505). So the manager's force-cancel, which needs an
-  acknowledged interrupt whose run is still open, is a backstop for a Codex turn.
-- **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel and a
-  disposed client, or neither can happen while a turn holds it.
-  Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
-  [#4041](https://github.com/getpaseo/paseo/pull/4041) closed through #11152, which fixes ACP only.
-- **Tests:** `codex-app-server-agent.test.ts`, `releases the foreground slot when the client is
-disposed` and `releases only the foreground turn that owns the slot` (the keyed release on the
-  public method, a stale id included); `agent-manager.test.ts`, `cancelAgentRun force-cancel
-releases the session's foreground slot`; and `provider-registry-wrap.test.ts`, `forwards every
-optional AgentSession method`.
+- **What:** `disposeClient()` in `providers/codex-app-server-agent.ts` ends the foreground turn it
+  finds: it emits `turn_failed` and clears the slot through upstream's `clearForegroundTurn()`.
+- **Why:** only a failed reconnect disposes a client while a turn holds the slot. A start that passed
+  `connect()` and is still writing its prompt's image when the process dies goes on to the client
+  another caller, such as the app's command list, is reconnecting. Codex can accept its `turn/start`
+  before that connect fails on a later step. Without the patch that turn never ends: the agent stays
+  `running` and every prompt is refused until two Stops. Every other end of a process or a client
+  clears the slot first, and `interrupt()` returns only once the slot is clear, so the manager's
+  forced cancel leaves none held.
+- **Retire when:** upstream's `disposeClient()` ends the turn it finds, or no start can reach a client
+  whose connect is unfinished.
+- **Tests:** `codex-app-server-agent.test.ts`, `fails the turn a start put on a reconnect that then
+fails, and takes the next prompt`, through `AgentManager`.
 
 ## agent-send-interrupt
 
@@ -660,12 +646,12 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
  16 provider-system-prompt-file
  16 interrupted-turn-tasks
  14 compact-reserves-turn
- 14 codex-foreground-release
  10 agent-send-interrupt
   9 plugin-acp-startup-stderr
+  2 codex-foreground-release
 ```
 
-169 sites under 8 names.
+157 sites under 8 names.
 
 Then merge and verify:
 

@@ -2437,9 +2437,6 @@ class McpCapableTestAgentClient extends TestAgentClient {
 
 class ControlledInterruptSession extends TestAgentSession {
   interruptCalled = false;
-  // AIROOM-PATCH(codex-foreground-release): the session double records keyed releases.
-  releasedForegroundTurnIds: string[] = [];
-  heldForegroundTurnId: string | null = null;
 
   constructor(
     config: AgentSessionConfig,
@@ -2450,8 +2447,6 @@ class ControlledInterruptSession extends TestAgentSession {
   }
 
   override async startTurn(): Promise<{ turnId: string }> {
-    // AIROOM-PATCH(codex-foreground-release): the turn holds the slot the force-cancel releases.
-    this.heldForegroundTurnId = this.turnId;
     setTimeout(() => {
       this.pushEvent({ type: "turn_started", provider: this.provider, turnId: this.turnId });
     }, 0);
@@ -2461,17 +2456,6 @@ class ControlledInterruptSession extends TestAgentSession {
   override async interrupt(): Promise<void> {
     this.interruptCalled = true;
     await this.interruptBehavior(this);
-  }
-
-  // AIROOM-PATCH(codex-foreground-release)
-  // Mirrors the codex session's keyed release: only the slot this id owns.
-  releaseForegroundTurn(turnId: string): boolean {
-    this.releasedForegroundTurnIds.push(turnId);
-    if (this.heldForegroundTurnId !== turnId) {
-      return false;
-    }
-    this.heldForegroundTurnId = null;
-    return true;
   }
 }
 
@@ -4040,34 +4024,6 @@ test("cancelAgentRun preserves running state when the provider interrupt hangs",
     });
     expect(fixture.session.interruptCalled).toBe(true);
     expect(fixture.manager.getAgent(fixture.agentId)?.lifecycle).toBe("running");
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-// AIROOM-PATCH(codex-foreground-release)
-test("cancelAgentRun force-cancel releases the session's foreground slot", async () => {
-  // The force-cancel dispatches turn_canceled, which resolves
-  // runs.getMatchingWaiters and settles this manager's run record. Nothing on
-  // that path reaches the session, and the session releases its foreground slot
-  // only when the provider reports the turn ended -- which a force-cancel
-  // happens precisely because it did not. Without the release the slot is held
-  // for the rest of the session and every later startTurn is refused.
-  const fixture = await createControlledInterruptFixture({
-    name: "interrupt-foreground-release",
-    agentId: "00000000-0000-4000-8000-000000000306",
-    turnId: "stuck-turn",
-    interrupt: async () => {},
-  });
-
-  try {
-    await fixture.startForegroundRun();
-    expect(fixture.session.heldForegroundTurnId).toBe("stuck-turn");
-
-    await fixture.manager.cancelAgentRun(fixture.agentId);
-
-    expect(fixture.session.releasedForegroundTurnIds).toContain("stuck-turn");
-    expect(fixture.session.heldForegroundTurnId).toBeNull();
   } finally {
     await fixture.cleanup();
   }

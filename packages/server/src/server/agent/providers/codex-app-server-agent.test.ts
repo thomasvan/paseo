@@ -1,9 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { buildVoiceModeToolPolicy } from "../../voice-config.js";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { type Dirent, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, open as openFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -2381,32 +2382,6 @@ process.stdin.on("data", (chunk) => {
     rmSync(tempDir, { recursive: true, force: true });
   }
 }
-
-// AIROOM-PATCH(codex-foreground-release): a disposed client releases the slot.
-describe("Codex client disposal", () => {
-  test("releases the foreground slot when the client is disposed", async () => {
-    // A failed reconnect disposes the client and clears the native turn id.
-    // If the foreground slot survived that, interrupt() would find no turn to
-    // interrupt and every later startTurn would refuse forever.
-    const session = createSession();
-    const internals = castInternals<{
-      activeForegroundTurnId: string | null;
-      disposeClient: () => Promise<void>;
-    }>(session);
-    expect(internals.activeForegroundTurnId).toBe("test-turn");
-    await internals.disposeClient();
-    expect(internals.activeForegroundTurnId).toBeNull();
-  });
-});
-
-// AIROOM-PATCH(codex-foreground-release): a delayed cancel leaves a newer turn intact.
-test("releases only the foreground turn that owns the slot", () => {
-  const session = createSession();
-  expect(session.releaseForegroundTurn("older-turn")).toBe(false);
-  expect(session.activeForegroundTurnId).toBe("test-turn");
-  expect(session.releaseForegroundTurn("test-turn")).toBe(true);
-  expect(session.activeForegroundTurnId).toBeNull();
-});
 
 describe("Codex app-server provider", () => {
   test.each([
@@ -12127,6 +12102,79 @@ describe("Codex interrupt recovery", () => {
     await expect(harness.session.startTurn("later prompt")).rejects.toThrow(
       "A foreground turn is already active",
     );
+  });
+
+  // AIROOM-PATCH(codex-foreground-release)
+  test("fails the turn a start put on a reconnect that then fails, and takes the next prompt", async () => {
+    const imageOpened = deferred<void>();
+    const imageReleased = deferred<void>();
+    const turnAccepted = deferred<void>();
+    const probe = await openFile(fileURLToPath(import.meta.url));
+    const chmod = vi
+      .spyOn(Object.getPrototypeOf(probe) as typeof probe, "chmod")
+      .mockImplementationOnce(async () => {
+        imageOpened.resolve();
+        await imageReleased.promise;
+      });
+    await probe.close();
+
+    // The model names no default effort, so a connect reads the model list again after the resume.
+    const modelList = { data: [{ id: "gpt-5.4", isDefault: true }] };
+    let resumed = false;
+    const first = createFakeCodexAppServer({ "model/list": () => modelList });
+    const failing = createFakeCodexAppServer({
+      "thread/resume": () => {
+        resumed = true;
+        return {};
+      },
+      "model/list": async () => {
+        if (!resumed) return modelList;
+        imageReleased.resolve();
+        await turnAccepted.promise;
+        throw new Error("model/list failed");
+      },
+      "turn/start": () => {
+        setImmediate(turnAccepted.resolve);
+        return { turn: { id: "doomed-turn" } };
+      },
+    });
+    const healthy = createFakeCodexAppServer({ "model/list": () => modelList });
+    const servers = [first, failing, healthy];
+    const manager = new AgentManager({
+      clients: { codex: createFakeCodexManagerClient(() => servers.shift()!.child) },
+      logger: createTestLogger(),
+    });
+    const { id } = await manager.createAgent(
+      { provider: "codex", cwd: process.cwd(), modeId: "auto", model: "gpt-5.4" },
+      undefined,
+      { workspaceId: undefined },
+    );
+    try {
+      const doomed = manager.runAgent(id, [
+        {
+          type: "image",
+          data: Buffer.from(randomUUID()).toString("base64"),
+          mimeType: "image/png",
+        },
+      ]);
+      doomed.catch(() => {});
+      await imageOpened.promise;
+      first.disconnect();
+      // The app's command list reconnects while the prompt's image is still being written.
+      await expect(manager.getAgent(id)!.session!.listCommands!()).rejects.toThrow(
+        "model/list failed",
+      );
+      await expect(doomed).rejects.toThrow("disposed while a foreground turn was active");
+
+      const next = manager.runAgent(id, "next prompt");
+      await vi.waitFor(() => expect(countMethodRequests(healthy, "turn/start")).toBe(1));
+      healthy.startsTurn({ threadId: "thread-1", turnId: "next-turn" });
+      healthy.completeTurn();
+      await expect(next).resolves.toMatchObject({ canceled: false });
+    } finally {
+      chmod.mockRestore();
+      await manager.closeAgent(id);
+    }
   });
 
   test("settles interrupt and clears slot if app-server dies unexpectedly during first Stop", async ({
