@@ -453,9 +453,7 @@ export async function delegateFleetThroughMcp() {
       a,
       b,
       close,
-      // AIROOM-PATCH(wakeup-each): a parent hears every finish of a child, so the caller states
-      // how many turns it expects to have finished (upstream: always one).
-      async expectCompletion(child: typeof local, finishes: number) {
+      async expectCompletion(child: typeof local) {
         await expect
           .poll(async () => {
             const timeline = await a.fetchAgentTimeline(parent.id, {
@@ -472,7 +470,7 @@ export async function delegateFleetThroughMcp() {
                 item.detail.text.includes(`Server: ${child.serverId}`),
             ).length;
           })
-          .toBe(finishes);
+          .toBe(1);
       },
     };
   } catch (error) {

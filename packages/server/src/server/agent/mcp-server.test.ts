@@ -9,10 +9,8 @@ import {
 } from "./finish-subscriptions/index.js";
 import type { AgentMessageDelivery } from "./agent-messages/index.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
-import { importProviderSession } from "./import-sessions.js";
 import { type PromptDispatchDisposition } from "./agent-prompt.js";
 import { parseAgentMessage, parseAgentMessages } from "./agent-messages/index.js";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -3443,8 +3441,6 @@ describe("create_agent MCP tool", () => {
         labels: {
           [PARENT_AGENT_ID_LABEL]: "voice-agent",
           source: "voice",
-          // AIROOM-PATCH(wakeup-each): the create writes the creator mark naming the caller.
-          "airoom.creator-agent-id": "voice-agent",
         },
         workspaceId: "wks_voice",
         background: false,
@@ -3639,8 +3635,6 @@ describe("create_agent MCP tool", () => {
       {
         labels: {
           source: "handoff",
-          // AIROOM-PATCH(wakeup-each): the create writes the creator mark naming the caller.
-          "airoom.creator-agent-id": "parent-agent",
         },
         workspaceId: "wks_parent",
         background: false,
@@ -3703,8 +3697,6 @@ describe("create_agent MCP tool", () => {
       {
         labels: {
           [PARENT_AGENT_ID_LABEL]: "parent-agent",
-          // AIROOM-PATCH(wakeup-each): the create writes the creator mark naming the caller.
-          "airoom.creator-agent-id": "parent-agent",
         },
         workspaceId: "wks_parent",
         background: false,
@@ -4957,8 +4949,9 @@ describe("send_agent_prompt MCP tool", () => {
     if (!parsed.success) {
       throw new Error("Expected caller send_agent_prompt input to parse");
     }
-    // AIROOM-PATCH(wakeup-each): the handler, not the schema, defaults the flag (the owner rule).
-    expect(parsed.data).not.toHaveProperty("notifyOnFinish");
+    expect(parsed.data).toMatchObject({
+      notifyOnFinish: true,
+    });
 
     const response = await tool.handler(parsed.data as Record<string, unknown>);
 
@@ -5921,7 +5914,6 @@ describe("finish notifications for a child that ends its turn with work pending"
       server,
       createChild,
       parentPrompts,
-      childClient, // AIROOM-PATCH(wakeup-each): the unowned control drives a peer's session
     };
   }
 
@@ -5954,46 +5946,12 @@ describe("finish notifications for a child that ends its turn with work pending"
         source: { kind: "agent-notification", agentId: child.id, event: "finished" },
       });
 
-      // AIROOM-PATCH(wakeup-each): the parent owns this child, so the settled watch re-arms, and a
-      // turn after the child settled, as a person starts in the app, is reported once.
+      // A turn after the child settled, as a person starts in the app, reports nothing.
       child.session.startAutonomousTurn();
       child.session.finishTurn("Unrelated later work");
-      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(3));
-      expect(parentPrompts()[2]).toContain(`Agent ${child.id} (Builder) finished.`);
-      expect(parentPrompts()[2]).toContain("Unrelated later work");
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
       await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(parentPrompts()).toHaveLength(3);
-    } finally {
-      await removeAgentStateDir(agentManager, storage, workdir);
-    }
-  });
-
-  // AIROOM-PATCH(wakeup-each): the unowned control. A child the caller neither parents nor created
-  // keeps upstream's silence once it has settled.
-  it("a child the caller does not own reports nothing for a turn after it settled", async () => {
-    const { workdir, storage, agentManager, server, parentPrompts, childClient } = await setup();
-    try {
-      const peer = await agentManager.createAgent(
-        { provider: "codex", cwd: existingCwd },
-        undefined,
-        { workspaceId: "wks_parent" },
-      );
-      await invokeToolWithParsedInput(registeredTool(server, "send_agent_prompt"), {
-        agentId: peer.id,
-        prompt: "Build it",
-      });
-      await vi.waitFor(() => expect(agentManager.getAgent(peer.id)?.lifecycle).toBe("running"));
-      const session = childClient.sessions.at(-1)!;
-      session.finishTurn("PEER DONE");
-      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
-      expect(parentPrompts()[0]).toContain(`Agent ${peer.id}`);
-      expect(parentPrompts()[0]).toContain("PEER DONE");
-
-      session.startAutonomousTurn();
-      session.finishTurn("Unrelated later work");
-      await vi.waitFor(() => expect(agentManager.getAgent(peer.id)?.lifecycle).toBe("idle"));
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(parentPrompts()).toHaveLength(1);
+      expect(parentPrompts()).toHaveLength(2);
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
     }
@@ -6018,12 +5976,12 @@ describe("finish notifications for a child that ends its turn with work pending"
       expect(parentPrompts()[1]).toContain("Started the dev server");
       expect(parentPrompts()[1]).not.toContain("It still has");
 
-      // AIROOM-PATCH(wakeup-each): the parent's own child re-arms there, so its later turn is
-      // reported once.
+      // The subscription ended there: a later turn reports nothing.
       child.session.startAutonomousTurn();
       child.session.finishTurn("Unrelated later work");
-      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(3));
-      expect(parentPrompts()[2]).toContain("Unrelated later work");
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(2);
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
     }
@@ -6176,10 +6134,7 @@ describe("finish notifications for a child that ends its turn with work pending"
       expect(parentPrompts()[0]).toContain("Full research report");
 
       child.session.finishTurn("Sent the full research report to parent agent.");
-      // AIROOM-PATCH(wakeup-each): the parent's own child re-arms silently instead of ending.
-      await expect
-        .poll(() => [...(serverSubscriptionRecords.get(server)?.values() ?? [])])
-        .toEqual([expect.objectContaining({ awaitingTurn: true })]);
+      await expect.poll(() => serverSubscriptionRecords.get(server)?.size ?? 0).toBe(0);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
       expect(parentPrompts()).toHaveLength(1);
@@ -9298,11 +9253,7 @@ describe("local durable finish subscription MCP wiring", () => {
         await vi.waitFor(() => expect(prompts()).toContain("finished."));
         expect(prompts()).toContain("Permission work complete");
         expect(permissionIds()).toEqual(["first", "second"]);
-        // AIROOM-PATCH(wakeup-each): the caller's own child re-arms for its next turn instead of
-        // ending the watch.
-        await expect
-          .poll(() => [...(serverSubscriptionRecords.get(server)?.values() ?? [])])
-          .toEqual([expect.objectContaining({ awaitingTurn: true })]);
+        await vi.waitFor(() => expect(serverSubscriptionRecords.get(server)!.size).toBe(0));
       } finally {
         await mcp?.close();
         await removeAgentStateDir(manager, storage, workdir);
@@ -9348,519 +9299,6 @@ describe("local durable finish subscription MCP wiring", () => {
       await mcp?.close();
       await removeAgentStateDir(manager, storage, workdir);
     }
-  });
-});
-
-// AIROOM-PATCH(wakeup-each): a send with `notifyOnFinish: false` arms no watch and ends none the
-// caller already holds on that child, pending, following or re-armed. A send to the caller's owner
-// is notify-off unless it asks otherwise. The child here is the caller's, so its watches re-arm.
-describe("send_agent_prompt with notifyOnFinish false", () => {
-  const logger = createTestLogger();
-  const existingCwd = process.cwd();
-
-  async function fixture() {
-    const workdir = await mkdtemp(join(tmpdir(), "mcp-finish-cancel-"));
-    const storage = new AgentStorage(join(workdir, "agents"), logger);
-    const parentClient = new HeldTurnAgentClient("claude", false);
-    const childClient = new HeldTurnAgentClient("codex", true);
-    const manager = new AgentManager({
-      clients: { claude: parentClient, codex: childClient },
-      registry: storage,
-      logger,
-    });
-    const parent = await manager.createAgent({ provider: "claude", cwd: existingCwd }, undefined, {
-      workspaceId: "wks_parent",
-    });
-    const child = await manager.createAgent(
-      { provider: "codex", cwd: existingCwd, title: "Peer" },
-      undefined,
-      { workspaceId: "wks_parent", labels: { "paseo.parent-agent-id": parent.id } },
-    );
-    const serverFor = (callerAgentId: string) =>
-      createAgentMcpServer({
-        agentManager: manager,
-        agentStorage: storage,
-        callerAgentId,
-        providerSnapshotManager: createOpenCodeManager().manager,
-        logger,
-      });
-    const server = await serverFor(parent.id);
-    const tool = registeredTool(server, "send_agent_prompt");
-    const session = () => childClient.sessions[0]!;
-    const notices = () =>
-      parentClient.sessions[0]!.prompts.flatMap((prompt) => parseAgentMessages(prompt) ?? [])
-        .map((message) => message.text)
-        .filter((text) => text.includes(`Agent ${child.id}`));
-    return {
-      records: () => serverSubscriptionRecords.get(server)!,
-      send: (input: Record<string, unknown>, awaitDispatch = true) =>
-        invokeToolWithParsedInput(tool, { agentId: child.id, ...input }, awaitDispatch),
-      /** Ends the child's turn for its `count`th prompt. */
-      finish: async (count: number, text: string) => {
-        await vi.waitFor(() => expect(session().prompts).toHaveLength(count));
-        await vi.waitFor(() => session().finishTurn(text));
-      },
-      /** A send with notify on to the idle child, then its finish: the last notice expected. */
-      sentinel: async () => {
-        await vi.waitFor(() => expect(manager.getAgent(child.id)?.lifecycle).toBe("idle"));
-        const count = session().prompts.length + 1;
-        await invokeToolWithParsedInput(tool, { agentId: child.id, prompt: "Sentinel" });
-        await vi.waitFor(() => expect(session().prompts).toHaveLength(count));
-        await vi.waitFor(() => session().finishTurn("sentinel done"));
-        await vi.waitFor(() => expect(notices().join("\n")).toContain("sentinel done"));
-      },
-      notices,
-      /** A send from the child to the parent that owns it; the records of the child's watches. */
-      sendToOwner: async (input: Record<string, unknown>) => {
-        const childServer = await serverFor(child.id);
-        await invokeToolWithParsedInput(
-          registeredTool(childServer, "send_agent_prompt"),
-          { agentId: parent.id, prompt: "Report", ...input },
-          false,
-        );
-        return serverSubscriptionRecords.get(childServer)!;
-      },
-      cleanup: () => removeAgentStateDir(manager, storage, workdir),
-    };
-  }
-
-  it("during a turn a send with notify on started, keeps that watch, which reports the turn's finish once", async () => {
-    const f = await fixture();
-    try {
-      await f.send({ prompt: "First" });
-      const watch = [...f.records().keys()];
-      expect(watch).toHaveLength(1);
-      await f.send({ prompt: "Second", notifyOnFinish: false, activeTurnBehavior: "queue" }, false);
-      expect([...f.records().keys()]).toEqual(watch);
-      await f.finish(1, "first done");
-      await f.finish(2, "second done");
-      await f.sentinel();
-      expect(f.notices().filter((notice) => notice.includes("first done"))).toHaveLength(1);
-      expect(f.records().size).toBe(1);
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("to the agent that owns the caller, arms no watch unless it asks for one", async () => {
-    const f = await fixture();
-    try {
-      expect((await f.sendToOwner({})).size).toBe(0);
-      expect((await f.sendToOwner({ notifyOnFinish: true })).size).toBe(1);
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("to another host, keeps the caller's watch for that child on that host, and arms none toward the caller's owner there", async () => {
-    const { agentManager, agentStorage, spies } = createTestDeps();
-    const labels: Record<string, string> = {};
-    spies.agentManager.getAgent.mockImplementation((agentId: string) =>
-      agentId === "parent-agent"
-        ? ({
-            id: "parent-agent",
-            config: {},
-            cwd: existingCwd,
-            provider: "codex",
-            labels,
-          } as ManagedAgent)
-        : null,
-    );
-    const client = {
-      fetchAgent: async (agentId: string) => ({ agent: { id: agentId, status: "running" } }),
-      sendMessage: async () => ({ deliveryStatus: "queued" as const, messageId: "remote" }),
-    } as unknown as DaemonClient;
-    const server = await createAgentMcpServer({
-      agentManager,
-      agentStorage,
-      callerAgentId: "parent-agent",
-      serverId: "origin",
-      hosts: () => ({
-        directory: async () => {
-          throw new Error("not used");
-        },
-        use: async (_serverId, action) => action(client),
-      }),
-      providerSnapshotManager: createOpenCodeManager().manager,
-      logger,
-    });
-    const tool = registeredTool(server, "send_agent_prompt");
-    const send = (input: Record<string, unknown>) =>
-      invokeToolWithParsedInput(
-        tool,
-        { serverId: "remote", agentId: "remote-child", prompt: "Work", ...input },
-        false,
-      );
-    await send({});
-    const watch = [...serverSubscriptionRecords.get(server)!.values()];
-    expect(watch).toEqual([
-      expect.objectContaining({ childAgentId: "remote-child", serverId: "remote" }),
-    ]);
-    await send({ notifyOnFinish: false });
-    expect([...serverSubscriptionRecords.get(server)!.values()]).toEqual(watch);
-    // The caller's parent label names the recipient on its host: an omitted flag arms nothing.
-    Object.assign(labels, {
-      "paseo.parent-agent-id": "remote-child",
-      "paseo.parent-server-id": "remote",
-    });
-    await send({});
-    expect([...serverSubscriptionRecords.get(server)!.values()]).toEqual(watch);
-  });
-});
-
-// AIROOM-PATCH(wakeup-each): a watch re-arms when its caller created the child, detached included,
-// as when it is the child's parent. One daemon: one message delivery and one set of finish
-// subscriptions behind an MCP server per agent, every agent's turn ending as soon as it starts.
-describe("finish notices for a child the caller created", () => {
-  const logger = createTestLogger();
-  const existingCwd = process.cwd();
-
-  async function fixture() {
-    const workdir = await mkdtemp(join(tmpdir(), "mcp-finish-creator-"));
-    const storage = new AgentStorage(join(workdir, "agents"), logger);
-    const clients = {
-      claude: new HeldTurnAgentClient("claude", false),
-      codex: new HeldTurnAgentClient("codex", false),
-    };
-    const manager = new AgentManager({ clients, registry: storage, logger });
-    const deps = {
-      agentManager: manager,
-      agentStorage: storage,
-      providerSnapshotManager: createOpenCodeManager().manager,
-      logger,
-    };
-    const messages = createTestAgentMessages(deps);
-    const records = new Map<string, FinishSubscription>();
-    const observation = createFinishObservation({
-      ...deps,
-      waitForResume: async () => {},
-      messages: () => messages,
-      serverId: "self",
-      hosts: () => {
-        throw new Error("No hosts");
-      },
-    });
-    const subscriptions = createFinishSubscriptions({
-      store: {
-        list: async () => [...records.values()],
-        put: async (record) => {
-          records.set(record.id, record);
-        },
-        remove: async (id) => {
-          records.delete(id);
-        },
-      },
-      messages: () => messages,
-      callerIsActive: async (id) => !(await storage.get(id))?.archivedAt,
-      serverId: "self",
-      logger,
-      ...observation,
-    });
-    subscriptionServices.push(subscriptions);
-    const tools = async (callerAgentId?: string) => {
-      const server = await createAgentMcpServerWithDependencies({
-        ...deps,
-        ...(callerAgentId ? { callerAgentId } : {}),
-        agentMessages: () => messages,
-        finishSubscriptions: () => subscriptions,
-        workspaceRegistry: {
-          get: async () => null,
-          listActive: async () => [],
-          upsert: async () => {},
-        },
-      });
-      const call = async (name: string, input: Record<string, unknown>) => {
-        const tool = registeredTool(server, name);
-        const parsed = await tool.inputSchema.safeParseAsync(input);
-        expect(parsed.success).toBe(true);
-        return tool.handler(parsed.data);
-      };
-      return {
-        create: async (input: Record<string, unknown>) =>
-          String(
-            (
-              await call("create_agent", {
-                provider: "codex/gpt-5.4",
-                initialPrompt: "Start",
-                ...input,
-              })
-            ).structuredContent.agentId,
-          ),
-        send: (agentId: string, prompt: string) => call("send_agent_prompt", { agentId, prompt }),
-        update: (agentId: string, labels: Record<string, string>) =>
-          call("update_agent", { agentId, labels }),
-      };
-    };
-    const a = await manager.createAgent({ provider: "claude", cwd: existingCwd }, undefined, {
-      workspaceId: "wks_root",
-    });
-    /** Every prompt agent `id`'s provider session received. */
-    const prompts = (id: string) =>
-      [...clients.claude.sessions, ...clients.codex.sessions].find(
-        (session) => manager.getAgent(id)?.persistence?.sessionId === session.id,
-      )?.prompts ?? [];
-    const peer = async (title: string) =>
-      (
-        await manager.createAgent({ provider: "codex", cwd: existingCwd, title }, undefined, {
-          workspaceId: "wks_root",
-        })
-      ).id;
-    /** The finish notices agent `to` received about agent `from`. */
-    const notices = (to: string, from: string) =>
-      prompts(to)
-        .flatMap((prompt) => parseAgentMessages(prompt) ?? [])
-        .map((message) => message.text)
-        .filter((text) => text.includes(`Agent ${from} (`) && text.includes("finished."));
-    /** Waits until no agent runs and no prompt count moves for a while. */
-    const quiet = async (ids: string[]) => {
-      let last = "";
-      for (let round = 0; round < 40; round++) {
-        await vi.waitFor(() =>
-          expect(ids.map((id) => manager.getAgent(id)?.lifecycle)).toEqual(ids.map(() => "idle")),
-        );
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const now = JSON.stringify(ids.map((id) => prompts(id).length));
-        if (now === last) return;
-        last = now;
-      }
-      throw new Error("the agents never went quiet");
-    };
-    return {
-      a: a.id,
-      peer,
-      observation,
-      manager,
-      storage,
-      tools,
-      prompts,
-      notices,
-      quiet,
-      cleanup: () => removeAgentStateDir(manager, storage, workdir),
-    };
-  }
-
-  it("a detached child and its creator prompting each other: the creator hears every finish, the child none unless it asks, and the notices stop", async () => {
-    const f = await fixture();
-    try {
-      const a = await f.tools(f.a);
-      const b = await a.create({ title: "Lead", detached: true });
-      const bTools = await f.tools(b);
-      const operator = await f.tools();
-      expect(f.manager.getAgent(b)?.labels["paseo.parent-agent-id"]).toBeUndefined();
-      await f.quiet([f.a, b]);
-      for (let round = 0; round < 3; round++) {
-        await bTools.send(f.a, `b asks a ${round}`);
-        await f.quiet([f.a, b]);
-        await a.send(b, `a asks b ${round}`);
-        await f.quiet([f.a, b]);
-      }
-      // Every turn of b is heard by a. b's sends go to the agent that created it, so they arm no
-      // watch, and b runs only its creation turn and a's three prompts.
-      expect(f.prompts(b)).toHaveLength(4);
-      expect(f.notices(f.a, b)).toHaveLength(4);
-      expect(f.notices(b, f.a)).toHaveLength(0);
-      // After the sends end, a turn of a sends b nothing, and a turn of b reaches a once.
-      await operator.send(f.a, "a alone");
-      await f.quiet([f.a, b]);
-      await operator.send(b, "b alone");
-      await f.quiet([f.a, b]);
-      expect(f.notices(f.a, b)).toHaveLength(5);
-      expect(f.notices(b, f.a)).toHaveLength(0);
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("a finish observation reads a live idle child's ownership as it stands, after a detach", async () => {
-    const f = await fixture();
-    try {
-      const a = await f.tools(f.a);
-      const b = await a.create({ title: "Worker" });
-      await f.quiet([f.a, b]);
-      const controller = new AbortController();
-      const session = await f.observation.open(
-        { id: "watch", callerAgentId: f.a, childAgentId: b },
-        controller.signal,
-      );
-      try {
-        expect((await session.state!())?.labels).toMatchObject({ "paseo.parent-agent-id": f.a });
-        // The detach writes the labels and emits an idle state, which the observer does not publish.
-        await f.manager.detachAgent(b);
-        const labels = (await session.state!())?.labels;
-        expect(labels).not.toHaveProperty("paseo.parent-agent-id");
-        expect(labels).toMatchObject({ "airoom.creator-agent-id": f.a });
-      } finally {
-        controller.abort();
-        await session.close();
-      }
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("a watch on the child of the caller's child is one-shot, while one on its own child re-arms", async () => {
-    const f = await fixture();
-    try {
-      const a = await f.tools(f.a);
-      const operator = await f.tools();
-      const b = await a.create({ title: "Lead", detached: true });
-      await f.quiet([f.a, b]);
-      const bTools = await f.tools(b);
-      // A requested mark naming a is replaced by the mark naming b, its creator.
-      const c = await bTools.create({
-        title: "Worker",
-        detached: true,
-        notifyOnFinish: false,
-        labels: { "airoom.creator-agent-id": f.a, "airoom.creator-server-id": "elsewhere" },
-      });
-      expect(f.manager.getAgent(c)?.labels).toMatchObject({ "airoom.creator-agent-id": b });
-      expect(f.manager.getAgent(c)?.labels).not.toHaveProperty("airoom.creator-server-id");
-      await f.quiet([f.a, b, c]);
-      for (const child of [b, c]) {
-        await a.send(child, "work");
-        await f.quiet([f.a, b, c]);
-        await operator.send(child, "more work");
-        await f.quiet([f.a, b, c]);
-      }
-      expect(f.notices(f.a, b)).toHaveLength(3);
-      expect(f.notices(f.a, c)).toHaveLength(1);
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it.each(["loaded", "stored"] as const)(
-    "a label edit, a reparent, a detach and another agent's send leave the creator owning its %s child",
-    async (state) => {
-      const f = await fixture();
-      try {
-        const a = await f.tools(f.a);
-        const operator = await f.tools();
-        const b = await a.create({ title: "Worker" });
-        const x = await f.peer("Other");
-        await f.quiet([f.a, b, x]);
-        const labels = async () => (await f.storage.get(b))?.labels;
-        expect(await labels()).toMatchObject({ "paseo.parent-agent-id": f.a });
-        if (state === "stored") await f.manager.closeAgent(b);
-        const xTools = await f.tools(x);
-        // AIROOM-PATCH(wakeup-each): another agent's label edit tries to move the creator mark;
-        // the reparent goes through the operator, since an agent caller may not write the
-        // reserved parent label.
-        await xTools.update(b, {
-          "airoom.creator-agent-id": x,
-          "airoom.creator-server-id": "elsewhere",
-        });
-        await operator.update(b, { "paseo.parent-agent-id": x });
-        expect(await labels()).toMatchObject({ "paseo.parent-agent-id": x });
-        await f.manager.detachAgent(b);
-        expect(await labels()).toMatchObject({ "airoom.creator-agent-id": f.a });
-        expect(await labels()).not.toHaveProperty("airoom.creator-server-id");
-        expect(await labels()).not.toHaveProperty("paseo.parent-agent-id");
-        await xTools.send(b, "from x");
-        await f.quiet([f.a, b, x]);
-        expect(await labels()).toMatchObject({ "airoom.creator-agent-id": f.a });
-        const heard = f.notices(f.a, b).length;
-        await a.send(b, "work");
-        await f.quiet([f.a, b, x]);
-        await operator.send(b, "more work");
-        await f.quiet([f.a, b, x]);
-        expect(f.notices(f.a, b)).toHaveLength(heard + 2);
-      } finally {
-        await f.cleanup();
-      }
-    },
-  );
-
-  it("an import that restores the archived child, asking for another creator, leaves the creator owning it", async () => {
-    const f = await fixture();
-    try {
-      const a = await f.tools(f.a);
-      const operator = await f.tools();
-      const b = await a.create({ title: "Worker", detached: true });
-      await f.quiet([f.a, b]);
-      const sessionId = String((await f.storage.get(b))?.persistence?.sessionId);
-      await f.manager.closeAgent(b);
-      await f.manager.archiveSnapshot(b, new Date().toISOString());
-      await importProviderSession({
-        request: {
-          requestId: "import-archived-child",
-          provider: "codex",
-          providerHandleId: sessionId,
-          cwd: existingCwd,
-          labels: { "airoom.creator-agent-id": "other", "airoom.creator-server-id": "elsewhere" },
-        },
-        workspaceProvisioning: {
-          runInImportWorkspace: async (_input, operation) => ({
-            value: await operation({ workspaceId: "wks_root" } as PersistedWorkspaceRecord),
-            createdWorkspace: null,
-          }),
-        },
-        agentManager: f.manager,
-        agentStorage: f.storage,
-        logger,
-      });
-      const labels = (await f.storage.get(b))?.labels;
-      expect(labels).toMatchObject({ "airoom.creator-agent-id": f.a });
-      expect(labels).not.toHaveProperty("airoom.creator-server-id");
-      await f.quiet([f.a, b]);
-      const heard = f.notices(f.a, b).length;
-      await a.send(b, "work");
-      await f.quiet([f.a, b]);
-      await operator.send(b, "more work");
-      await f.quiet([f.a, b]);
-      expect(f.notices(f.a, b)).toHaveLength(heard + 2);
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("a create routed to another host marks the caller on this host as the child's creator", async () => {
-    const { agentManager, agentStorage, spies } = createTestDeps();
-    spies.agentManager.getAgent.mockImplementation((agentId: string) =>
-      agentId === "parent-agent"
-        ? ({ id: "parent-agent", config: {}, cwd: existingCwd, provider: "codex" } as ManagedAgent)
-        : null,
-    );
-    const created: Array<{ labels?: Record<string, string> }> = [];
-    const client = {
-      findWorkspace: async () => ({ workspaceDirectory: existingCwd }),
-      createAgent: async (input: { labels?: Record<string, string> }) => {
-        created.push(input);
-        return { id: "remote-child", provider: "codex", status: "running", cwd: existingCwd };
-      },
-    } as unknown as DaemonClient;
-    const server = await createAgentMcpServer({
-      agentManager,
-      agentStorage,
-      callerAgentId: "parent-agent",
-      serverId: "origin",
-      hosts: () => ({
-        directory: async () => {
-          throw new Error("not used");
-        },
-        use: async (_serverId, action) => action(client),
-      }),
-      providerSnapshotManager: createOpenCodeManager().manager,
-      logger,
-    });
-    await invokeToolWithParsedInput(
-      registeredTool(server, "create_agent"),
-      {
-        serverId: "remote",
-        workspaceId: "wks_remote",
-        provider: "codex/gpt-5.4",
-        title: "Remote worker",
-        initialPrompt: "Work",
-        notifyOnFinish: false,
-        labels: { "airoom.creator-agent-id": "someone", "airoom.creator-server-id": "remote" },
-      },
-      false,
-    );
-    expect(created).toHaveLength(1);
-    expect(created[0]!.labels).toMatchObject({
-      "airoom.creator-agent-id": "parent-agent",
-      "airoom.creator-server-id": "origin",
-    });
   });
 });
 

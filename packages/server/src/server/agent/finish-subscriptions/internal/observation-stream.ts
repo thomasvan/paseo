@@ -21,18 +21,6 @@ function isTerminal(snapshot: AgentSnapshotPayload, event?: AgentStreamEvent): b
     (event?.type === "turn_completed" || event?.type === "turn_canceled")
   );
 }
-// AIROOM-PATCH(wakeup-each): a turn the child runs opens the gate, whatever started it: a running
-// snapshot, or a `turn_started` that carries a `turnId`. A local observe opens with a synthetic
-// `turn_started` that carries no `turnId` and the current snapshot, so it opens the gate only
-// when the child is really running. A remote host re-fetches the snapshot, which can read idle
-// after a fast turn, so the real event's `turnId` opens it on its own. An `initializing`
-// snapshot is a session being loaded, as for a history read, and is no turn: a turn that
-// follows the load publishes a running snapshot of its own. Since v0.19 the local observer
-// forwards a turn's own `turn_started` with no snapshot, and a fast turn may publish no running
-// state at all, so the event's `turnId` opens the gate alone.
-function opensTurn(snapshot: AgentSnapshotPayload | null, event?: AgentStreamEvent): boolean {
-  return snapshot?.status === "running" || (event?.type === "turn_started" && !!event.turnId);
-}
 function recordActivity(
   event: AgentStreamEvent | undefined,
   reportTracker?: ObservationReportTracker,
@@ -84,10 +72,6 @@ function observeState(
   reportTracker?: ObservationReportTracker,
   isTurnNotificationOnly?: (turnId: string) => boolean,
 ): void {
-  // AIROOM-PATCH(wakeup-each): before the activity early return, which takes `turn_started`. An
-  // activity event the local observer forwards with no snapshot leaves the latest state as it was.
-  if (snapshot || !event) buffer.see(snapshot);
-  if (opensTurn(snapshot, event)) buffer.turn();
   if (recordActivity(event, reportTracker)) return;
   if (!snapshot) {
     buffer.push({ status: "idle", final: null, lastMessage: null, error: null });
@@ -143,13 +127,10 @@ export async function openFinishObservation(
     opened = resolve;
     failed = reject;
   });
-  // AIROOM-PATCH(wakeup-each): the host's read of the child as it stands, while the route is open.
-  let current: ((agentId: string) => Promise<AgentSnapshotPayload | null>) | undefined;
   const route = resolver
     .use(
       record.serverId,
       async (host) => {
-        if (host.current) current = (agentId) => host.current!(agentId); // AIROOM-PATCH(wakeup-each)
         const release = await host.observe(
           record.childAgentId,
           (snapshot, event, lastMessage) =>
@@ -203,19 +184,6 @@ export async function openFinishObservation(
   }
   return {
     next: () => buffer.next(),
-    // AIROOM-PATCH(wakeup-each)
-    turnPending: () => buffer.turnPending(),
-    onTurn: (listener) => buffer.onTurn(listener),
-    // The child as it stands: a label patch while it is idle publishes nothing, so the host is
-    // read first. A host that cannot answer leaves the latest published state.
-    async state() {
-      const read = current;
-      if (read) {
-        const now = await read(record.childAgentId).catch(() => undefined);
-        if (now) return now;
-      }
-      return buffer.state();
-    },
     async close() {
       controller.abort();
       buffer.dispose();

@@ -337,12 +337,9 @@ describe("OpenCodeBridge", () => {
           properties: { notifyOnFinish: { default: true } },
         });
         expect(createDefinition.inputSchema.properties).toHaveProperty("background");
-        // AIROOM-PATCH(wakeup-each): the send schema advertises no default; the handler defaults
-        // the flag, false toward the agent that owns the caller.
         expect(sendDefinition.inputSchema).toMatchObject({
-          properties: { notifyOnFinish: { type: "boolean" } },
+          properties: { notifyOnFinish: { default: true } },
         });
-        expect(sendDefinition.inputSchema.properties.notifyOnFinish).not.toHaveProperty("default");
         await catalog.executeTool("create_agent", {
           ...createInput,
           title: "Background child",

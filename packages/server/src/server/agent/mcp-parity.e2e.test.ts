@@ -242,19 +242,6 @@ async function createChildAgent(args?: Partial<StructuredContent>): Promise<stri
   return str(payload.agentId);
 }
 
-// Same child, canonical placement: no `relationship`, no `workspace`, so the
-// agent-scoped branch resolves it instead of the COMPAT nested one.
-async function createCanonicalChildAgent(args?: Partial<StructuredContent>): Promise<string> {
-  const payload = await callToolStructured(agentScopedClient, "create_agent", {
-    title: "Parity canonical child",
-    provider: "claude/claude-test-model",
-    initialPrompt: "say done and stop",
-    notifyOnFinish: false,
-    ...args,
-  });
-  return str(payload.agentId);
-}
-
 async function archiveAgentIfPresent(agentId: string | null | undefined): Promise<void> {
   if (!agentId) {
     return;
@@ -658,27 +645,6 @@ describe("Suite A: Core Fixes", () => {
       await archiveAgentIfPresent(agentId);
     }
   });
-
-  // The canonical shape carries no `relationship`, so `detached` is the only way
-  // to ask for a root agent without the COMPAT nested placement.
-  test.each([
-    { args: { detached: true }, parentLabel: false },
-    { args: {}, parentLabel: true },
-  ])(
-    "create_agent with $args keeps the parent agent label: $parentLabel",
-    async ({ args, parentLabel }) => {
-      let agentId: string | null = null;
-      try {
-        agentId = await createCanonicalChildAgent(args);
-        const snapshot = daemonHandle.daemon.agentManager.getAgent(agentId);
-        expect(snapshot?.labels?.[PARENT_AGENT_ID_LABEL]).toBe(
-          parentLabel ? parentAgentId : undefined,
-        );
-      } finally {
-        await archiveAgentIfPresent(agentId);
-      }
-    },
-  );
 
   test("agentManager.createAgent injects paseo MCP using the daemon listen target", async () => {
     let agentId: string | null = null;

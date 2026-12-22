@@ -258,18 +258,6 @@ After 24 hours of following, the caller gets a final `finished` with the child's
 subscription ends. Remote children and providers without the probe report their first turn end as a
 settled `finished`.
 
-This fork (`wakeup-each` in `PATCHES.md`) keeps a settled subscription when the caller owns the child:
-the child's parent label or [creator mark](../PATCHES.md#wakeup-each) names the caller on this server,
-read from the child as it stands when the subscription settles. A re-arm needs one of the two to name
-the caller; when neither does, the subscription ends instead of re-arming. A parent-owned creation
-watch still stops after a detach, as above. After `finished`, the
-limit notice (which then says the caller will still be notified), or a `was closed` of a child that
-is not archived, the subscription re-arms without
-`followingSince` and waits for the child's next turn, whoever starts it, so the caller hears every
-finish of its own child. A waiting subscription does not count as the caller's pending work. Every
-other subscription ends as above, and a send with `notifyOnFinish: false` ends the pair's
-subscription.
-
 Permission requests are notification checkpoints, not the end of that subscription. The caller is notified again after a permission response when the child finishes, errors, or requests another permission.
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.

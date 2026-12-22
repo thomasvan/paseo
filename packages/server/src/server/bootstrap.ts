@@ -1650,8 +1650,6 @@ async function assemblePaseoDaemon({
       const record = await agentStorage.get(agentId);
       return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
     },
-    // AIROOM-PATCH(wakeup-each): archive is written to storage before the runtime closes.
-    childArchived: async (agentId) => Boolean((await agentStorage.get(agentId))?.archivedAt),
     ...createFinishObservation({
       agentManager,
       agentStorage,

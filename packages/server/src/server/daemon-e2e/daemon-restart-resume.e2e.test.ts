@@ -217,8 +217,6 @@ test.each([false, true])(
         cwd: original.cwd,
       });
 
-      // AIROOM-PATCH(wakeup-each): a finish re-arms the subscription in place: one record stays,
-      // awaiting a turn, where upstream's one-shot subscription is removed.
       await expect
         .poll(
           async () =>
@@ -227,7 +225,7 @@ test.each([false, true])(
             ),
           { timeout: 5000 },
         )
-        .toMatchObject([{ callerAgentId: parent.id, childAgentId: childId, awaitingTurn: true }]);
+        .toEqual([]);
       client = new DaemonClient({ url: `ws://127.0.0.1:${second.port}/ws`, appVersion: "0.13.0" });
       await client.connect();
       await client.fetchAgents({ subscribe: {} });
@@ -238,10 +236,9 @@ test.each([false, true])(
       const third = await restartFixture(root, { resumeOnStartup: true });
       processes.push(third.child);
       expect(await readPrompts(root)).toHaveLength(1);
-      // AIROOM-PATCH(wakeup-each): the re-armed watch survives a start that sends nothing.
       expect(
         JSON.parse(await readFile(path.join(third.paseoHome, "finish-subscriptions.json"), "utf8")),
-      ).toMatchObject([{ callerAgentId: parent.id, childAgentId: childId, awaitingTurn: true }]);
+      ).toEqual([]);
     } catch (error) {
       console.error(
         await readFile(path.join(root, "fixture.log"), "utf8").catch(() => "No fixture log"),

@@ -14,7 +14,6 @@ import { lastAssistantMessageText } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
-import { withoutCreatorMark } from "./creator-mark.js"; // AIROOM-PATCH(wakeup-each)
 import type {
   PluginSessionOpenCapabilities,
   PluginSessionOpenRequest,
@@ -4688,8 +4687,7 @@ export class AgentManager {
   private async writeLabels(agentId: string, patch: AgentLabelPatch): Promise<WriteLabelsResult> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
-      // AIROOM-PATCH(wakeup-each): no label patch moves the creator mark.
-      liveAgent.labels = applyRecordPatch(liveAgent.labels, withoutCreatorMark(patch));
+      liveAgent.labels = applyRecordPatch(liveAgent.labels, patch);
       this.touchUpdatedAt(liveAgent);
       await this.persistSnapshot(liveAgent);
       this.emitState(liveAgent, { persist: false });
@@ -4714,10 +4712,7 @@ export class AgentManager {
     const nextRecord = {
       ...record,
       ...(patch.title ? { title: patch.title } : {}),
-      // AIROOM-PATCH(wakeup-each): no label patch moves the creator mark.
-      ...(patch.labels
-        ? { labels: applyRecordPatch(record.labels, withoutCreatorMark(patch.labels)) }
-        : {}),
+      ...(patch.labels ? { labels: applyRecordPatch(record.labels, patch.labels) } : {}),
       ...(patch.metadata ? { metadata: applyRecordPatch(record.metadata, patch.metadata) } : {}),
       updatedAt: this.nextStoredUpdatedAt(record),
     };
@@ -4943,10 +4938,7 @@ export class AgentManager {
       nextRecord = {
         ...record,
         ...(updates?.workspaceId ? { workspaceId: updates.workspaceId } : {}),
-        // AIROOM-PATCH(wakeup-each): no label patch moves the creator mark.
-        ...(updates?.labels
-          ? { labels: applyRecordPatch(record.labels, withoutCreatorMark(updates.labels)) }
-          : {}),
+        ...(updates?.labels ? { labels: applyRecordPatch(record.labels, updates.labels) } : {}),
         archivedAt: null,
         updatedAt: new Date().toISOString(),
       };

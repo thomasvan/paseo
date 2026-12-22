@@ -25,8 +25,6 @@ import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentManager, ManagedAgent } from "../agent-manager.js";
-import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels"; // AIROOM-PATCH(wakeup-each)
-import { getCreatorAddressFromLabels } from "../creator-mark.js"; // AIROOM-PATCH(wakeup-each)
 import {
   AgentActiveTurnBehaviorSchema,
   AgentProfileSchema,
@@ -834,36 +832,17 @@ function createToolCatalog(
     resolvedAgentId: string,
     input: Record<string, unknown>,
   ): Promise<FinishRegistration | undefined> {
-    if (name !== "send_agent_prompt" || destination === options.serverId || !callerAgentId)
+    if (
+      name !== "send_agent_prompt" ||
+      destination === options.serverId ||
+      !callerAgentId ||
+      input.notifyOnFinish === false
+    )
       return undefined;
-    // AIROOM-PATCH(wakeup-each): a send to the caller's owner asks for no notice unless it says
-    // otherwise. A send that asks for none arms no watch and ends none the caller holds.
-    if (!notifiesOnFinish(input.notifyOnFinish, resolvedAgentId, destination)) return undefined;
     return finishSubscriptions().register(
       { childAgentId: resolvedAgentId, callerAgentId, serverId: destination },
       true,
     );
-  }
-  /**
-   * AIROOM-PATCH(wakeup-each): whether an agent's send arms a finish watch. An omitted flag arms
-   * one, except to the agent that owns the caller (its parent label or creator mark names the
-   * recipient): a message to an owner already reaches it, and a watch there echoes every turn
-   * end the owner's own re-armed watch reports back.
-   */
-  function notifiesOnFinish(
-    requested: unknown,
-    recipientId: string,
-    recipientServerId: string | undefined,
-  ): boolean {
-    if (typeof requested === "boolean") return requested;
-    const labels = callerAgentId ? agentManager.getAgent(callerAgentId)?.labels : undefined;
-    const here = options.serverId ?? "";
-    const there = recipientServerId ?? here;
-    const owners = [
-      getParentAddressFromLabels(labels, here),
-      getCreatorAddressFromLabels(labels, here),
-    ];
-    return !owners.some((owner) => owner?.agentId === recipientId && owner.serverId === there);
   }
   async function registerRemoteCreation(
     name: string,
@@ -1481,20 +1460,6 @@ function createToolCatalog(
       .describe(
         "Get notified when the created agent finishes, errors, or needs permission. Set false for explicit reporting or no completion callback.",
       ),
-    // AIROOM-PATCH(detached-arg): the canonical schema hardcoded `detached: false`,
-    // so a detached child could only be requested through the COMPAT nested
-    // `relationship` shape — which the schema does not advertise. A client that
-    // trusts the advertised schema therefore cannot express the request at all;
-    // it serializes the unknown key as a string and the daemon rejects it.
-    // No `.default()`: a default makes the tool schema inject the key into every
-    // parsed call, and the COMPAT legacy schema is `.strict()`, so legacy
-    // placements would start failing on an unrecognized `detached`.
-    detached: z
-      .boolean()
-      .optional()
-      .describe(
-        "Create a root agent instead of a child on your subagent track. A detached agent does not appear in your subagent track and is not archived when you are.",
-      ),
   };
   const canonicalTopLevelInputSchema = {
     ...canonicalCreateAgentFields,
@@ -1550,12 +1515,12 @@ function createToolCatalog(
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
       'Default "interrupt": the running turn stops and a new turn starts with the message. "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends; choose it for a follow-up that can wait. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
     ),
-    // AIROOM-PATCH(wakeup-each): no schema default, so an omitted flag can mean the owner rule.
     notifyOnFinish: z
       .boolean()
+      .default(true)
       .optional()
       .describe(
-        "Get notified when the prompted agent finishes, errors, or needs permission. Default true, except to the agent that owns you (your parent, or the agent that created you), where it is false: your message already reaches it. False arms no new notification and keeps any you already have on that agent: an earlier send that asked for one still reports.",
+        "Get notified when the prompted agent finishes, errors, or needs permission. Set false for explicit reporting or no completion callback.",
       ),
   };
   const topLevelSendAgentPromptInputSchema = {
@@ -2235,8 +2200,7 @@ function createToolCatalog(
       return {
         kind: "agent-scoped",
         parsedArgs: parsed,
-        // AIROOM-PATCH(detached-arg): honour the advertised flag.
-        detached: parsed.detached ?? false,
+        detached: false,
         cwd,
         workspaceId,
       };
@@ -2470,7 +2434,7 @@ function createToolCatalog(
       agentId: requestedAgentId,
       prompt,
       sessionMode,
-      notifyOnFinish,
+      notifyOnFinish = Boolean(callerAgentId),
       activeTurnBehavior,
     }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
@@ -2479,10 +2443,7 @@ function createToolCatalog(
       if (sessionMode !== undefined) {
         await callerPolicy.assertSelfWithinCeiling({ agentId, modeId: sessionMode });
       }
-      const notifying = Boolean(
-        // AIROOM-PATCH(wakeup-each): an omitted flag follows the owner rule (`notifiesOnFinish`).
-        callerAgentId && notifiesOnFinish(notifyOnFinish, agentId, options.serverId),
-      );
+      const notifying = Boolean(callerAgentId && notifyOnFinish);
       // Named before it is queued, so the subscription can follow this message across restarts.
       const messageId = callerAgentId ? randomUUID() : undefined;
       const notification =

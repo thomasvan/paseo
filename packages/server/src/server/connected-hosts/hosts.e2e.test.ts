@@ -2200,11 +2200,7 @@ test(
     expect(parentPrompts[0]).toContain(`Agent ${childId}`);
     expect(parentPrompts[0]).toContain(`Server: ${remoteId}`);
     expect(parentPrompts[0]).toContain('event="finished"');
-    // AIROOM-PATCH(wakeup-each): a finish re-arms the subscription in place: one record stays,
-    // awaiting a turn.
-    await expect
-      .poll(() => records(restarted.paseoHome), { timeout: 5000 })
-      .toEqual([expect.objectContaining({ childAgentId: childId, awaitingTurn: true })]);
+    await expect.poll(() => records(restarted.paseoHome), { timeout: 5000 }).toEqual([]);
   },
 );
 
@@ -2383,19 +2379,17 @@ test(
     finish.resolve();
     await expect.poll(() => parentPrompts, { timeout: 10000 }).toHaveLength(2);
     expect(parentPrompts[1]).toContain('event="finished"');
-    // AIROOM-PATCH(wakeup-each): a finish re-arms the subscription in place: one record stays,
-    // awaiting a turn, where upstream removes it.
     await expect
-      // Provider start precedes dispatch acknowledgment and the durable re-arm commit.
+      // Provider start precedes dispatch acknowledgment and the durable removal commit.
       .poll(
         async () =>
           JSON.parse(await readFile(join(a.paseoHome, "finish-subscriptions.json"), "utf8")),
         {
           timeout: 10000,
-          message: "Parent accepted completion; waiting for the re-armed record",
+          message: "Parent accepted completion; waiting for durable intent removal",
         },
       )
-      .toEqual([expect.objectContaining({ childAgentId: childId, awaitingTurn: true })]);
+      .toEqual([]);
   },
 );
 

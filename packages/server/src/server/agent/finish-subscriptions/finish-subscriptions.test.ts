@@ -235,11 +235,7 @@ test("retains intent until parent dispatch acknowledgment, then restart sends no
   expect(first.delivery.prompts[0]).toContain("Partial work saved");
   expect(await first.store.list()).toHaveLength(1);
   first.delivery.acknowledgments[0]!.resolve("steered");
-  // AIROOM-PATCH(wakeup-each): a `was closed` of a child that is not archived re-arms (D-Q2): one
-  // record stays, awaiting a turn.
-  await expect
-    .poll(async () => first.store.list())
-    .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+  await expect.poll(async () => (await first.store.list()).length).toBe(0);
   await first.service.close();
   const restarted = await scenario(first.home);
   expect(restarted.observation.waits).toHaveLength(0);
@@ -256,11 +252,7 @@ test("restart coalesces predecessor and queued candidate into one settled notifi
   restarted.observation.waits[0]!.result.resolve(outcome());
   await until(() => restarted.delivery.prompts.length === 1);
   restarted.delivery.acknowledgments[0]!.resolve("steered");
-  // AIROOM-PATCH(wakeup-each): a `was closed` of a child that is not archived re-arms (D-Q2): one
-  // record stays, awaiting a turn.
-  await expect
-    .poll(async () => restarted.store.list())
-    .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+  await expect.poll(async () => (await restarted.store.list()).length).toBe(0);
   expect(restarted.delivery.prompts).toHaveLength(1);
 });
 
@@ -391,11 +383,7 @@ test("dispatch failure retains intent and retries the ordinary finish notificati
   expect(await state.store.list()).toHaveLength(1);
   expect(state.observation.waits).toHaveLength(1);
   state.delivery.acknowledgments[1]!.resolve("steered");
-  // AIROOM-PATCH(wakeup-each): a `was closed` of a child that is not archived re-arms (D-Q2): one
-  // record stays, awaiting a turn.
-  await expect
-    .poll(async () => state.store.list())
-    .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+  await expect.poll(async () => (await state.store.list()).length).toBe(0);
 });
 
 test("error and missing-child notifications never claim successful completion", async () => {
@@ -493,26 +481,16 @@ test("removed-host notice retries parent dispatch without observing again or del
 });
 
 test("failed removal after dispatch acknowledgment retries only storage, preserving the accepted outcome", async () => {
-  // AIROOM-PATCH(wakeup-each): a finish re-arms as one fresh record and removes the captured
-  // ones, so the injected removal failure needs two captured records: a predecessor and a queued
-  // candidate, recovered as one group. The retry rewrites that one record, never a second.
-  const first = await scenario();
-  await first.service.register(intent);
-  await first.service.register(intent, true);
-  const [kept] = await first.store.list();
-  await first.service.close();
-  const state = await scenario(first.home, 2, 1000);
+  const state = await scenario(undefined, 2, 1000);
+  await state.service.register(intent);
   await until(() => state.observation.waits.length === 1);
   state.observation.waits[0]!.result.resolve(outcome("idle"));
   await until(() => state.delivery.prompts.length === 1);
   state.delivery.acknowledgments[0]!.resolve("steered");
-  // The store keeps the one record, now awaiting a turn, and the same observation waits again.
-  await expect
-    .poll(async () => state.store.list(), { timeout: 10000 })
-    .toEqual([{ ...kept, id: expect.any(String), awaitingTurn: true }]);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10000 }).toBe(0);
   expect(state.delivery.prompts).toHaveLength(1);
   expect(state.delivery.prompts[0]).toContain("finished.");
-  await until(() => state.observation.waits.length === 2);
+  expect(state.observation.waits).toHaveLength(1);
 });
 
 test("shutdown during observation setup owns rejection of the already-canceled next result", async () => {
@@ -640,16 +618,12 @@ test("an undispatched follow-up does not block the running child's permission no
 const STILL_WORKING = "You will be notified again when it settles";
 
 describe("a child that ends its turn with work pending", () => {
-  /**
-   * Ends the child's first turn with `work` pending; the caller accepts the turn-end notice.
-   * AIROOM-PATCH(wakeup-each): `watch` names the caller, for the unowned controls.
-   */
+  /** Ends the child's first turn with `work` pending; the caller accepts the turn-end notice. */
   async function following(
     state: Awaited<ReturnType<typeof scenario>>,
     work: PendingWork[] = ["background work"],
-    watch = intent,
   ) {
-    await state.service.register(watch);
+    await state.service.register(intent);
     await until(() => state.observation.waits.length === 1);
     state.observation.work.set("child", work);
     state.observation.waits[0]!.result.resolve(outcome("idle", "child", "Waiting for the build"));
@@ -685,31 +659,10 @@ describe("a child that ends its turn with work pending", () => {
       source: { kind: "agent-notification", event: "finished" },
     });
     state.delivery.acknowledgments[1]!.resolve("steered");
-    // AIROOM-PATCH(wakeup-each): the child is the caller's own (its parent label names the caller),
-    // so the settled watch re-arms instead of ending: one record, waiting for the next turn, with
-    // no `followingSince`, and a third wait observes the child for a turn a person starts.
-    await expect
-      .poll(async () => state.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
-    expect((await state.store.list())[0]).not.toHaveProperty("followingSince");
-    await until(() => state.observation.waits.length === 3);
-    // A watch waiting for a turn pins nothing.
-    expect(state.service.hasPendingForCaller("parent")).toBe(false);
-  });
-
-  // AIROOM-PATCH(wakeup-each): the unowned control. The child's parent label names another agent,
-  // so the settled watch ends as upstream's does.
-  test("a child the caller does not own is reported once and the watch ends when it settles", async () => {
-    const state = await scenario();
-    await following(state, undefined, { callerAgentId: "peer", childAgentId: "child" });
-    state.observation.work.set("child", []);
-    state.observation.waits[1]!.result.resolve(outcome("idle", "child", "FINAL: done"));
-    await until(() => state.delivery.prompts.length === 2);
-    expect(state.delivery.prompts[1]).toContain("Agent child (Child) finished.");
-    state.delivery.acknowledgments[1]!.resolve("steered");
     await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    // A turn a person starts after the child settled has no observer left to report it.
     expect(state.observation.waits).toHaveLength(2);
-    expect(state.service.hasPendingForCaller("peer")).toBe(false);
+    expect(state.service.hasPendingForCaller("parent")).toBe(false);
   });
 
   test("reports each later turn that ends while work is still pending", async () => {
@@ -741,10 +694,7 @@ describe("a child that ends its turn with work pending", () => {
     expect(state.delivery.prompts[1]).toContain("Agent child (Child) finished.");
     expect(state.delivery.prompts[1]).not.toContain(STILL_WORKING);
     state.delivery.acknowledgments[1]!.resolve("steered");
-    // AIROOM-PATCH(wakeup-each): the caller's own child re-arms instead of ending.
-    await expect
-      .poll(async () => state.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+    await expect.poll(async () => (await state.store.list()).length).toBe(0);
   });
 
   test("a work change that leaves work pending sends nothing", async () => {
@@ -901,31 +851,6 @@ describe("a child that ends its turn with work pending", () => {
     expect(state.delivery.prompts[1]).toContain("Waiting for the build");
     expect(state.delivery.prompts[1]).toContain("Paseo stopped following it");
     expect(state.delivery.prompts[1]).not.toContain(STILL_WORKING);
-    // AIROOM-PATCH(wakeup-each): an owned child's watch re-arms after the limit notice, and the
-    // notice says it will report. The re-armed record carries no `followingSince`, so the limit,
-    // long past by now, never fires on a watch that is only idle. The read the limit won over stays
-    // live as the re-armed watch's read.
-    expect(state.delivery.prompts[1]).toContain(
-      "You will be notified when it finishes a later turn",
-    );
-    expect(state.delivery.prompts[1]).not.toContain("get_agent_status");
-    state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect
-      .poll(async () => state.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(state.delivery.prompts).toHaveLength(2);
-    expect(state.observation.waits).toHaveLength(2);
-    expect(state.observation.waits[1]!.signal.aborted).toBe(false);
-    expect((await state.store.list())[0]).not.toHaveProperty("followingSince");
-  });
-
-  // AIROOM-PATCH(wakeup-each): the unowned control: the limit notice ends the watch.
-  test("a child the caller does not own stops being followed at the limit and the watch ends", async () => {
-    const state = await scenario(undefined, 0, 1, 50);
-    await following(state, undefined, { callerAgentId: "peer", childAgentId: "child" });
-    await until(() => state.delivery.prompts.length === 2);
-    expect(state.delivery.prompts[1]).toContain("Check the agent with `get_agent_status`.");
     state.delivery.acknowledgments[1]!.resolve("steered");
     await expect.poll(async () => (await state.store.list()).length).toBe(0);
   });
@@ -1028,21 +953,9 @@ describe("suppressing redundant finished notices after an explicit child report"
     expect(state.delivery.prompts).toHaveLength(1);
 
     state.observation.waits[0]!.result.resolve(outcome("idle", "child", "Sent report to parent."));
-    // AIROOM-PATCH(wakeup-each): the caller's own child re-arms silently instead of ending, so
-    // its next turn is still reported.
-    await expect
-      .poll(async () => state.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+    await expect.poll(async () => (await state.store.list()).length).toBe(0);
     expect(state.service.hasPendingForCaller("parent")).toBe(false);
     expect(state.delivery.prompts).toHaveLength(1);
-    await until(() => state.observation.waits.length === 2);
-    state.observation.trackers.get("child")!.onActivity({ type: "turn_started" });
-    state.observation.waits[1]!.result.resolve({
-      ...outcome("idle", "child", "Next turn"),
-      turnObserved: true,
-    });
-    await until(() => state.delivery.prompts.length === 2);
-    expect(state.delivery.prompts[1]).toContain("Next turn");
   });
 
   test("an error or close after a child message is still delivered", async () => {
@@ -1134,10 +1047,7 @@ describe("suppressing redundant finished notices after an explicit child report"
       ...outcome("idle", "child", "Sent report to parent."),
       workChanged: true,
     });
-    // AIROOM-PATCH(wakeup-each): the caller's own child re-arms silently instead of ending.
-    await expect
-      .poll(async () => state.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+    await expect.poll(async () => (await state.store.list()).length).toBe(0);
     expect(state.delivery.prompts).toHaveLength(1);
   });
 
@@ -2423,11 +2333,7 @@ describe("undelivered queued prompt closure notifications", () => {
     await until(() => restarted.delivery.calls.length === 4);
     expect(restarted.delivery.calls[3]!.text).toContain("Reopened turn done");
     for (const ack of restarted.delivery.acknowledgments) ack.resolve("steered");
-    // AIROOM-PATCH(wakeup-each): the reopened turn's `finished` re-arms the caller's own child:
-    // the closure records end, and one record stays, awaiting a turn.
-    await expect
-      .poll(async () => restarted.store.list())
-      .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+    await expect.poll(async () => (await restarted.store.list()).length).toBe(0);
   });
 
   test("followDispatch ignores queue removal errors so recipientClosed delivers, but rejects non-removal AbortErrors", async () => {
@@ -2524,11 +2430,7 @@ describe("undelivered queued prompt closure notifications", () => {
 
       await expect.poll(() => sentToCaller.join("\n")).toContain("Active turn output");
       await expect.poll(() => sentToCaller.join("\n")).toContain("(m-clear-err)");
-      // AIROOM-PATCH(wakeup-each): a `was closed` of a child that is not archived re-arms (D-Q2):
-      // the closure record ends, and one record stays, awaiting a turn.
-      await expect
-        .poll(async () => subStore.list())
-        .toEqual([expect.objectContaining({ ...intent, awaitingTurn: true })]);
+      await expect.poll(async () => (await subStore.list()).length).toBe(0);
     } finally {
       unsub();
       await agentMessages.close();

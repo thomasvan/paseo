@@ -15,8 +15,6 @@ const recordsSchema = z.array(
     followingSince: z.iso.datetime().optional(),
     messageId: z.string().min(1).optional(),
     undeliveredReason: z.enum(RECIPIENT_CLOSURE_REASONS).optional(),
-    // AIROOM-PATCH(wakeup-each): the plain object drops an unknown field on load.
-    awaitingTurn: z.literal(true).optional(),
   }),
 );
 

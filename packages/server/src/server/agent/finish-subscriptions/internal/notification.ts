@@ -47,8 +47,6 @@ interface FinishNotificationBodyInput {
   followLimit?: true;
   /** Set when the queued prompt was cleared before delivery. */
   undeliveredMessageId?: string;
-  /** AIROOM-PATCH(wakeup-each): the subscription re-arms after this notice instead of ending. */
-  continues?: boolean;
 }
 
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
@@ -76,10 +74,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
     );
   if (params.followLimit)
     sections.push(
-      // AIROOM-PATCH(wakeup-each): a limit notice whose subscription re-arms says it stays.
-      params.continues
-        ? "Paseo stopped following it while it still had pending work. You will be notified when it finishes a later turn, errors, or needs permission."
-        : "Paseo stopped following it while it still had pending work. Check the agent with `get_agent_status`.",
+      "Paseo stopped following it while it still had pending work. Check the agent with `get_agent_status`.",
     );
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
