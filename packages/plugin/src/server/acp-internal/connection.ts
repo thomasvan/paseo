@@ -744,12 +744,15 @@ class AcpStartupDiagnostics {
     const diagnostic = this.stderr?.toString("utf8") ?? "";
     const tail = this.truncated ? `[stderr truncated]\n${diagnostic}` : diagnostic;
     this.release();
-    const reason = error instanceof Error ? error.message : String(error);
     const status = this.status === null ? "" : ` (${this.status})`;
-    return new Error(
-      `ACP provider ${this.provider} failed to initialize${status}: ${reason}${tail ? `\n${tail}` : ""}`,
+    const failure = new Error(
+      `ACP provider ${this.provider} failed to initialize${status}: ${describeError(error)}${tail ? `\n${tail}` : ""}`,
       { cause: error },
     );
+    // toProviderError reads the agent's JSON-RPC code and data off the error it is given.
+    return isAcpJsonRpcError(error)
+      ? Object.assign(failure, { code: error.code, data: error.data })
+      : failure;
   }
 }
 

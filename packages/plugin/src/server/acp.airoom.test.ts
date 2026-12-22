@@ -81,7 +81,7 @@ it("reports a live child's initialize error promptly, with its message and stder
     `process.stderr.write('live diagnostic');
     require('node:readline').createInterface({ input: process.stdin }).once('line', line => {
       const m = JSON.parse(line);
-      process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'refused by policy'}})+'\\n');
+      process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'refused by policy',data:{policy:'p1'}}})+'\\n');
     });
     setInterval(() => {}, 1000);`,
     10_000,
@@ -98,6 +98,7 @@ it("reports a live child's initialize error promptly, with its message and stder
   expect(error.message).toBe(
     "ACP provider refusing failed to initialize: refused by policy\nlive diagnostic",
   );
+  expect(error).toMatchObject({ code: -32603, data: { policy: "p1" } });
 });
 it("drains heavy stderr before and after successful initialization", async () => {
   const provider = await registration(`
