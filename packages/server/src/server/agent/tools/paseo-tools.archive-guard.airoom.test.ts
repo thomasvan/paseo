@@ -508,12 +508,27 @@ describe("archive_agent from an agent", () => {
 
   test("lands after a fresh read of an idle, childless target", async () => {
     const h = await createHarness();
-    const { target, read, archive } = await callerAndTarget(h);
+    const { caller, target, read, archive } = await callerAndTarget(h);
+    const subscriptions: string[] = [];
+    h.manager.setAwaitedAgents({
+      awaitedCount: (id) => (h.manager.getAgent(id) ? 1 : 0),
+      onAwaitedChange: () => () => undefined,
+      beginAgentArchive: () => {
+        subscriptions.push("hold");
+        return () => subscriptions.push("release");
+      },
+    });
+    h.manager.setAgentArchivedCallback((_id, context) => {
+      subscriptions.push(`archived by ${context?.actorAgentId}, active: ${context?.wasActive}`);
+    });
     await h.prompt(target.id, "A");
     await read();
 
     await expect(archive()).resolves.toMatchObject({ structuredContent: { success: true } });
     expect(await h.isArchived(target.id)).toBe(true);
+    // Subscriptions skip the actor, tell the others about an active target, and drop what the
+    // close emits.
+    expect(subscriptions).toEqual(["hold", `archived by ${caller.id}, active: true`, "release"]);
   });
 
   test("the check reads the target when its lane entry runs, not when the call arrives", async () => {
@@ -614,19 +629,24 @@ describe("archive_agent from an agent", () => {
 });
 
 describe("archive_workspace from an agent", () => {
-  test.each([false, true])("refuses while an agent of the workspace lives with force=%s, naming it, and touches nothing", async (force) => {
-    const h = await createHarness();
-    await h.addWorkspace({ workspaceId: "ws-caller" });
-    await h.addWorkspace({ workspaceId: "ws-b" });
-    const caller = await h.createAgent("ws-caller");
-    const seat = await h.createAgent("ws-b", { parent: caller.id });
+  test.each([false, true])(
+    "refuses while an agent of the workspace lives with force=%s, naming it, and touches nothing",
+    async (force) => {
+      const h = await createHarness();
+      await h.addWorkspace({ workspaceId: "ws-caller" });
+      await h.addWorkspace({ workspaceId: "ws-b" });
+      const caller = await h.createAgent("ws-caller");
+      const seat = await h.createAgent("ws-b", { parent: caller.id });
 
-    await expect(h.tool(caller.id, "archive_workspace", { workspaceId: "ws-b", force })).rejects.toThrow(
-      `Refused to archive workspace ws-b: these agents are not archived: ${seat.id} (`,
-    );
-    expect(h.archivedWorkspaces).toEqual([]);
-    expect(await h.isArchived(seat.id)).toBe(false);
-  });
+      await expect(
+        h.tool(caller.id, "archive_workspace", { workspaceId: "ws-b", force }),
+      ).rejects.toThrow(
+        `Refused to archive workspace ws-b: these agents are not archived: ${seat.id} (`,
+      );
+      expect(h.archivedWorkspaces).toEqual([]);
+      expect(await h.isArchived(seat.id)).toBe(false);
+    },
+  );
 
   test("refuses the caller's own workspace while the caller lives", async () => {
     const h = await createHarness();
@@ -778,16 +798,24 @@ describe("archive_workspace from an agent", () => {
     await h.tool(caller.id, "get_agent_activity", { agentId: seat.id });
     await h.tool(caller.id, "archive_agent", { agentId: seat.id });
 
-    // AIROOM-PATCH(archive-guard): upstream warnings apply after the agent refusal passes.
     await expect(
       h.tool(caller.id, "archive_workspace", { workspaceId: "ws-wt" }),
-    ).resolves.toMatchObject({ structuredContent: { status: "blocked", workspaceId: "ws-wt" } });
+    ).resolves.toMatchObject({
+      isError: true,
+      structuredContent: {
+        workspaceId: "ws-wt",
+        blocked: true,
+        warnings: [expect.any(Object)],
+      },
+    });
+    expect(h.archivedWorkspaces).toEqual([]);
     expect(existsSync(join(worktree, "uncommitted.txt"))).toBe(true);
     await expect(
       h.tool(caller.id, "archive_workspace", { workspaceId: "ws-wt", force: true }),
     ).resolves.toMatchObject({
-      structuredContent: { status: "archived", workspaceId: "ws-wt", removedDirectory: true },
+      structuredContent: { workspaceId: "ws-wt", removedDirectory: true },
     });
+    expect(existsSync(worktree)).toBe(false);
   });
 });
 

@@ -1,12 +1,11 @@
 import { resolve } from "node:path";
 
-// AIROOM-PATCH(archive-guard)
-import { WorkspaceArchiveRefusedError } from "../agent/archive-guard.js";
-
 import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
 
 import { createRealpathAwarePathMatcher } from "../../utils/path.js";
 import { runWithGitCommandPriority } from "../../utils/run-git-command.js";
+// AIROOM-PATCH(archive-guard)
+import { WorkspaceArchiveRefusedError } from "../agent/archive-guard.js";
 import {
   archiveWorkspaceContents,
   WorkspaceArchiveCanceledError,

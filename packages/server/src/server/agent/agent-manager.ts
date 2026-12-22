@@ -4148,25 +4148,41 @@ export class AgentManager {
     return this.enqueueLifecycleMutation(agentId, async () => {
       const stored = await this.registry?.get(agentId);
       const wasLive = this.agents.has(agentId);
-      if (!stored?.archivedAt && (stored || this.agents.has(agentId))) {
-        let settled = await this.settledRefusals(agentId, guard);
-        const refusals = () => [...this.liveWorkRefusals(agentId, guard), ...settled];
-        const live = this.agents.get(agentId);
-        if (live && !live.internal) {
-          let reasons: string[] = [];
-          const closed = await this.closeAgentRuntime(agentId, () => {
-            reasons = refusals();
-            return reasons.length === 0;
-          });
-          if (!closed) throw new AgentArchiveRefusedError(agentId, reasons);
-          // The closed session adds nothing more; what it committed before closing counts.
-          settled = await this.settledRefusals(agentId, guard);
+      const closing: {
+        preClosure?: ReturnType<AgentManager["capturePreClosureActiveState"]>;
+        releaseArchiveGuard?: () => void;
+      } = {};
+      try {
+        if (!stored?.archivedAt && (stored || this.agents.has(agentId))) {
+          let settled = await this.settledRefusals(agentId, guard);
+          const refusals = () => [...this.liveWorkRefusals(agentId, guard), ...settled];
+          const live = this.agents.get(agentId);
+          if (live && !live.internal) {
+            let reasons: string[] = [];
+            const closed = await this.closeAgentRuntime(agentId, () => {
+              reasons = refusals();
+              if (reasons.length > 0) return false;
+              // Subscribers see one archive, not the close before it. The guard drops their
+              // events, so it begins only once the close is certain.
+              closing.preClosure = this.capturePreClosureActiveState(agentId);
+              closing.releaseArchiveGuard = this.beginAgentArchive(agentId);
+              return true;
+            });
+            if (!closed) throw new AgentArchiveRefusedError(agentId, reasons);
+            // The closed session adds nothing more; what it committed before closing counts.
+            settled = await this.settledRefusals(agentId, guard);
+          }
+          const reasons = refusals();
+          if (reasons.length > 0) throw new AgentArchiveRefusedError(agentId, reasons);
         }
-        const reasons = refusals();
-        if (reasons.length > 0) throw new AgentArchiveRefusedError(agentId, reasons);
+        if (wasLive) await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
+        return await this.archiveAgentUnlocked(agentId, undefined, {
+          actorAgentId: guard.callerAgentId,
+          preClosure: closing.preClosure,
+        });
+      } finally {
+        closing.releaseArchiveGuard?.();
       }
-      if (wasLive) await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
-      return this.archiveAgentUnlocked(agentId);
     }).result;
   }
 
