@@ -50,7 +50,9 @@ file once.
   "excludes an archived agent that is also live from list_agents" in the describe "agent snapshot
   MCP serialization", and the describe "an agent's slash command to a closed agent" with its `it`
   "runs out of band after the agent loads, and starts no turn"; and the fork-only
-  `create-agent/create.airoom.test.ts`, which has no marker.
+  `create-agent/create.airoom.test.ts`, which has no marker; and the `ownerEndpoint` that
+  `test-utils/finish-subscription-daemon.ts` sends, which upstream's fixture lacks and the restart
+  suite needs.
 
 Test rows a patch adds to an upstream suite are named in its section, and fork-only test files
 open with a header in either form, as above. When a hunk conflicts, re-apply the patch's intent
@@ -91,7 +93,7 @@ for a compaction.
 
 | Patch                                                         | What it fixes                                                                                 | Upstream                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`codex-foreground-release`](#codex-foreground-release)       | a Codex session's foreground slot is released on every path that ends its turn                | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), whose unidentified-turn interrupt #12505 fixes; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed |
+| [`codex-foreground-release`](#codex-foreground-release)       | a Codex session's foreground slot is released on a forced cancel and a disposed client        | issue [#11316](https://github.com/getpaseo/paseo/issues/11316), whose unidentified-turn interrupt #12505 fixes; issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR [#4041](https://github.com/getpaseo/paseo/pull/4041), closed |
 | [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                                                                                                                           |
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                 | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open                                                                                                                 |
 | [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                                                                                                                             |
@@ -125,7 +127,7 @@ guards. Each leaves when upstream adds an equivalent.
   archived agent resumed into memory for a history read stays out of a default
   `list_agents`, which lists through `AgentDirectory.list`; the guard fails when the
   directory's final archive filter is gone. Its fixture offers the archived record through
-  `listActive`. Upstream's `archive-discovery.e2e.test.ts` covers the case outside `test:integration`.
+  `listActive`.
 - `mcp-server.test.ts`, `an agent's slash command to a closed agent runs out of band after the
 agent loads, and starts no turn`: an urgent command to a closed agent that is not archived
   loads it and runs out of band; #10611's rows send to archived agents only.
@@ -137,50 +139,29 @@ rows, and `agent-mcp.e2e.test.ts`, whose offline cases guard the agent MCP route
 
 ## codex-foreground-release
 
-- **What:** the Codex session's single `activeForegroundTurnId` slot
-  (`providers/codex-app-server-agent.ts`, with `agent-manager.ts`, `agent-sdk-types.ts` and
-  `provider-registry.ts`) is released on every path that ends a foreground turn, and every release
-  wakes the `startTurn` waiters through `flushForegroundTurnClearWaiters`. Two kinds of release
-  exist. The keyed `releaseForegroundTurn(turnId)` clears the slot only for the turn that owns it,
-  so a stale id leaves a newer owner alone; it flushes the waiters and resolves the pending turn
-  identification, and dispose and force-cancel go through it. The direct clears set the slot to
-  null and flush the waiters in place: `clearForegroundTurn` (a turn's end),
-  `handleUnexpectedTermination`, the `catch` of `startTurn` (a failed `turn/start` or a cancelled
-  start) and `close()`. A sync keeps the flush at every one of them. Every release, keyed or
-  direct, also empties `pendingSubmissions`, upstream's match of a user-message echo to the prompt
-  that caused it (#13571): a prompt left there would be matched to a later turn's echo. The fixes:
-  - **Teardown wait:** `startTurn` waits up to `FOREGROUND_TEARDOWN_WAIT_MS` (10 s) for a held slot
-    to clear before refusing. A replace reaches `startTurn` milliseconds before the interrupted
-    turn's teardown clears the slot, because the manager's force-cancel settles its run record
-    first. A waiter that times out removes itself.
-  - **Dispose:** `disposeClient()` emits `turn_failed` and releases the slot. A failed reconnect
-    disposes the client, and a slot held past that refuses every later `startTurn`.
+- **What:** a Codex session's single `activeForegroundTurnId` slot is released when its client is
+  disposed or its run is force-cancelled; a slot held past either refuses every later `startTurn`.
+  Both go through `releaseForegroundTurn(turnId)` in `providers/codex-app-server-agent.ts`, which
+  clears the slot only for the turn that owns it, so a stale id leaves a newer owner alone. It also
+  empties `pendingSubmissions`, upstream's match of a user-message echo to its prompt (#13571), as
+  upstream's own clears do: a prompt left there would be matched to a later turn's echo.
+  - **Dispose:** `disposeClient()` emits `turn_failed` and releases the slot.
   - **Force-cancel:** `forceSettleTimedOutRun` in `agent-manager.ts` calls the session's optional
     `releaseForegroundTurn(runTurnId)` after its force-cancel and before awaiting settlement,
-    because the force-cancel settles only the manager's record; its log names `agent.id`. The
-    registry facade forwards the method: `wrapSessionProvider` enumerates the session surface by
-    hand, so a method it does not forward never runs.
-- **Interrupt is upstream's:** #12505 captures the accepted turn id (`acceptedTurnId`), sends
-  `turnId: ""` while a turn starts and escalates a second Stop to ending the app-server process.
-  The patch carries no interrupt code; keep upstream's interrupt settlement, retry and process
-  cleanup as they are.
-- **One section:** the remaining fixes retire together. Dispose and force-cancel release through
-  `releaseForegroundTurn` and the direct clears flush on their own; both wake the waiters the
-  teardown wait adds. Without the wait the flushes wake nothing; without the releases the wait
-  times out against a turn that never ends.
-- **Overlapping starts:** #9931's pending-start handshake (`pendingForegroundStart`) makes an
-  `interrupt()` that arrives while `startTurn` is still preparing mark the start cancelled and
-  wait for it. The teardown wait tracks `activeForegroundTurnId` only, so a second start that
-  overlaps one in flight still refuses, as upstream's does.
+    because the force-cancel settles only the manager's record. The registry facade forwards the
+    method: `wrapSessionProvider` enumerates the session surface by hand, so a method it does not
+    forward never runs.
+- **Interrupt is upstream's:** `interrupt()` returns only once the turn has settled and the slot is
+  clear, a replace that Codex does not settle within `INTERRUPT_SESSION_TIMEOUT_MS` is refused, and
+  a second Stop ends the app-server process (#12505). So the manager's force-cancel, which needs an
+  acknowledged interrupt whose run is still open, is a backstop for a Codex turn.
 - **Retire when:** upstream's Codex session releases its foreground slot on a forced cancel and a
-  disposed client, and a replace waits for the teardown, so that the rows below pass on stock.
+  disposed client, or neither can happen while a turn holds it.
   Issue [#3256](https://github.com/getpaseo/paseo/issues/3256) and PR
   [#4041](https://github.com/getpaseo/paseo/pull/4041) closed through #11152, which fixes ACP only.
-- **Tests:** `codex-app-server-agent.test.ts`, describe `Codex foreground teardown wait (replace
-path)` (each way the slot clears wakes a queued `startTurn`; a never-ending turn is refused with
-  no waiter kept; a refused `turn/start` frees it), `releases the foreground slot when the client
-is disposed` and `releases only the foreground turn that owns the slot` (the keyed release on
-  the public method, a stale id included); `agent-manager.test.ts`, `cancelAgentRun force-cancel
+- **Tests:** `codex-app-server-agent.test.ts`, `releases the foreground slot when the client is
+disposed` and `releases only the foreground turn that owns the slot` (the keyed release on the
+  public method, a stale id included); `agent-manager.test.ts`, `cancelAgentRun force-cancel
 releases the session's foreground slot`; and `provider-registry-wrap.test.ts`, `forwards every
 optional AgentSession method`.
 
@@ -676,15 +657,15 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
 ```
  49 plugin-provider-extends
  41 archive-guard
- 24 codex-foreground-release
  16 provider-system-prompt-file
  16 interrupted-turn-tasks
  14 compact-reserves-turn
+ 14 codex-foreground-release
  10 agent-send-interrupt
   9 plugin-acp-startup-stderr
 ```
 
-179 sites under 8 names.
+169 sites under 8 names.
 
 Then merge and verify:
 
@@ -770,7 +751,8 @@ vt src/server/daemon-e2e/agent-message-behaviors.test.ts
 vt src/server/agent/agent-mcp.e2e.test.ts --testTimeout=30000
 vt src/server/connected-hosts/hosts.e2e.test.ts --testTimeout=30000
 vt src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts --testTimeout=30000
-vt src/server/workspace-archive/workspace-archive-safety.e2e.test.ts --testTimeout=30000
+# Two of its rows parse the CLI's stderr as JSON, and Node 26 prints tsx's deprecation there.
+NODE_NO_WARNINGS=1 vt src/server/workspace-archive/workspace-archive-safety.e2e.test.ts --testTimeout=30000
 vt src/server/workspace-archive-record-scoped.e2e.test.ts --testTimeout=30000
 cd ../..
 # The CLI, client and protocol packages have no vitest config of their own: from the root.

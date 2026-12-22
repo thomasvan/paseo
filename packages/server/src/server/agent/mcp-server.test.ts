@@ -8912,7 +8912,7 @@ describe("agent snapshot MCP serialization", () => {
   // memory whenever something reads its history, so its id can appear in listAgents while its
   // stored record is archived. The stored branch drops such a record as already-live, so the
   // directory's archive filter has to run on the projected live agents too, or the agent comes
-  // back as active. Upstream's archive-discovery.e2e.test.ts covers it, outside upstream CI.
+  // back as active.
   it("excludes an archived agent that is also live from list_agents", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const now = new Date().toISOString();
