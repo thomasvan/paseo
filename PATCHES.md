@@ -34,7 +34,9 @@ file once.
   agent-scoped=$agentScoped to a working agent (steering: $steering) is $outcome" in the describe
   "send_agent_prompt MCP tool" of `mcp-server.test.ts`.
 - `provider-system-prompt-file`: `AcpRuntime.open` in `plugin/src/server/acp-internal/connection.ts`
-  (its `readProviderSystemPrompt` read and the `systemPrompt` it passes), and the generated
+  (its `readProviderSystemPrompt` read and the `systemPrompt` it passes); the `config` line of
+  `ProviderRuntime.openSession` in `plugin-provider.ts`; the opening conditions of
+  `toRuntimeSettings` and `mergeRuntimeSettings` in `provider-registry.ts`; and the generated
   `website/public/schemas/paseo.config.v1.json`, whose JSON cannot carry a marker.
 - `interrupted-turn-tasks`: in `providers/claude/agent.ts`, `INTERRUPTED_TURN_TASK_STOP_TIMEOUT_MS`,
   `ClaudeAgentSession.startedCommandUuidsBeforeInit` and
@@ -42,13 +44,13 @@ file once.
 - Test-only: the imports a marked test needs, in `mcp-server.test.ts` (from
   `./providers/pi/agent.js` and `./providers/pi/test-utils/fake-pi.js`) and in
   `providers/codex-app-server-agent.test.ts` (from `../../test-utils/agent-messages.js`,
-  `node:crypto` and `node:fs/promises`); and the
+  `node:crypto` and `node:fs/promises`); the
   fork guards of _Where the tests live_: the test "refuses a manual run while a scheduled claim is in flight" in
   the describe "ScheduleService" of `schedule/service.test.ts`; in `mcp-server.test.ts`, the `it`
   "excludes an archived agent that is also live from list_agents" in the describe "agent snapshot
   MCP serialization", and the describe "an agent's slash command to a closed agent" with its `it`
   "runs out of band after the agent loads, and starts no turn"; and the fork-only
-  `create-agent/create.airoom.test.ts`, which has no marker; and the `ownerEndpoint` that
+  `create-agent/create.airoom.test.ts`; and the `ownerEndpoint` that
   `test-utils/finish-subscription-daemon.ts` sends, which upstream's fixture lacks and the restart
   suite needs.
 
@@ -62,9 +64,21 @@ the markers.
 
 `airoom/patches` carries upstream tag `v0.22.3` (commit
 `065d94f59e1d684b2290a5cd95860081164ada4e`, tag object `ce3f1796f808742e15e9a1b8764c5fa937116d91`),
-merged by its OID into the previous sync commit. The gate under _Sync procedure_ admits it by the
-release-tag path: its exception list names the five backports read against their `main`
-counterparts (#14294, #13973 and #14389's three), and every other `+` commit is release metadata.
+merged by its OID into the fork head `36e5c17ab5e0e4c13618ca2aa9336a986798e79d`. The tag leaves
+`upstream/main` at `44bcf4a54d5b5dde7cc9f1d8eac9e575806788eb`, and the gate under _Sync procedure_
+admits it by the release-tag path: every `+` commit is release metadata except five backports, which
+its exception list names. Read against `main`:
+
+- #14294 (`e16a813d4`) is the same change as `main`'s `7e46759ae`.
+- #13973 (`bce5d1d0b`) differs from `91f68fa49` only in documentation, the website's docs navigation
+  and its test.
+- #14389 (`33533e9c6`, `2556f4efa`, `7f600b5b3`) together make the same source, test and
+  manifest changes as `5bad6a684` and lock the same Claude SDK; the rest of the lockfile and the
+  Nix hash differ.
+
+Upstream's durable subscriptions (#13335) do the work of two retired patches, `wakeup-each` and
+`detached-arg`, and the fork carries neither.
+
 The next sync's `PREVIOUS_TARGET` is `065d94f59e1d684b2290a5cd95860081164ada4e`.
 
 `git merge-tree --merge-base=<PREVIOUS_TARGET>` shows only the patches' conflicts: 12 here, against
@@ -89,16 +103,16 @@ for a compaction.
 
 ## The patches
 
-| Patch                                                         | What it fixes                                                                                  | Upstream                                                                                                                         |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| [`codex-foreground-release`](#codex-foreground-release)       | a turn started on a Codex reconnect that then fails ends, instead of holding the agent running | fork only; not offered upstream                                                                                                  |
-| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                            | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                           |
-| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                  | PR [#7524](https://github.com/getpaseo/paseo/pull/7524), issue [#7521](https://github.com/getpaseo/paseo/issues/7521), both open |
-| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost  | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                             |
-| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                               | fork only; not offered upstream                                                                                                  |
-| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                 | fork only; not offered upstream                                                                                                  |
-| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                   | fork only; not offered upstream                                                                                                  |
-| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                        | fork only; not offered upstream                                                                                                  |
+| Patch                                                         | What it fixes                                                                                  | Upstream                                                                                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`codex-foreground-release`](#codex-foreground-release)       | a turn started on a Codex reconnect that then fails ends, instead of holding the agent running | fork only; not offered upstream                                                                                                              |
+| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                            | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                       |
+| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                  | issue [#7521](https://github.com/getpaseo/paseo/issues/7521), open; PR [#7524](https://github.com/getpaseo/paseo/pull/7524), closed unmerged |
+| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost  | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                         |
+| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                               | fork only; not offered upstream                                                                                                              |
+| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                 | fork only; not offered upstream                                                                                                              |
+| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                   | fork only; not offered upstream                                                                                                              |
+| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                        | fork only; not offered upstream                                                                                                              |
 
 Eight patches; _Sync procedure_ holds the marker manifest.
 
@@ -108,9 +122,8 @@ A patch's tests sit in a fork-only `.airoom.test.ts` file where upstream owns th
 code, so the upstream file stays upstream's and never conflicts on merge. The other patches
 extend upstream's own suites, beside the cases they change. Each section's _Tests_ names its
 files and rows; the `vt` list under _Sync procedure_ runs them. Every patch test fails under at
-least one mutant of its patch's lines, and together they kill every such mutant an earlier,
-larger set of tests killed. Each fork guard listed next fails instead under a mutant of the
-upstream behaviour it guards.
+least one mutant of its patch's lines. Each fork guard listed next fails instead under a mutant
+of the upstream behaviour it guards.
 
 Four fork tests or groups guard upstream behaviour this fork depends on and no upstream test
 guards. Each leaves when upstream adds an equivalent.
@@ -211,7 +224,7 @@ fails, and takes the next prompt`, through `AgentManager`.
   omitted send to an archived agent is the omitted row of `mcp-server.test.ts`'
   `an agent-scoped $behavior send to an archived agent unarchives it and starts its turn`, and
   the remote route's three rows are `hosts.e2e.test.ts`' `remote %s agent send to an archived
-agent starts its turn`, both kept from the retired `archived-out-of-band-declines`.
+agent starts its turn`.
   `daemon-e2e/agent-message-behaviors.test.ts` stays upstream's and checks the scope: a raw
   RPC omission takes the daemon's `steer`. The two queue rows of `daemon-restart-resume.e2e.test.ts` (`a queued
   agent message survives a restart and runs before its finish notice` and `Stop holds the queue
@@ -670,6 +683,7 @@ npm run postinstall
 # is whatever dist held, and a merge that adds a protocol module leaves the server
 # importing a file no dist has.
 npm run build:server
+npm run build:daemon-web-ui   # activation builds it too
 npm run typecheck             # the whole workspace: the app and desktop break too
 
 # Every test run goes through vt, which refuses a call that names no existing test
