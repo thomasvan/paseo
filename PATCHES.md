@@ -72,10 +72,10 @@ The next sync's `PREVIOUS_TARGET` is `065d94f59e1d684b2290a5cd95860081164ada4e`.
 
 The fork does not edit `public-docs/`, which no seat reads; it describes stock Paseo.
 
-`/mcp/agents` refuses a request without a bearer (#12599), so the room's seats reach the Paseo
-tools through Paseo's own injection (`daemon.tools.enabled: true`). A Claude seat takes them in
-process, through an SDK MCP server over the same caller-scoped catalog (#13427); other providers
-keep their delivery.
+The room's seats reach the Paseo tools through Paseo's own injection (`daemon.tools.enabled:
+true`): the agent route `/_internal/mcp/agents` serves only an agent's token, the daemon password
+or the owner socket. A Claude seat takes the tools in process, through an SDK MCP server over the
+same caller-scoped catalog; other providers keep their delivery.
 
 A transcript an earlier fork build wrote with `body="raw"` replays through upstream's
 `COMPAT(leadingPaseoSystemEnvelope)` parser, which unescapes the body as XML: a body holding a raw
@@ -481,9 +481,9 @@ nothing. There is no bypass flag: `force` skips upstream's archive checks, never
 Carry it through a sync by keeping those rules where upstream's archive, prompt-admission and
 create paths now live. Coverage: `agent/tools/paseo-tools.archive-guard.airoom.test.ts` drives a
 real `AgentManager` and storage through the tool catalog, and a test daemon through its agent
-and top-level MCP routes and the websocket, its daemon row authenticating `/mcp/agents` with the
-local credential; `mcp-server.test.ts`'s manager stub gains `waitForAgentClose` (marked), and
-upstream's prefix case there reads the target before its agent-scoped archive (marked).
+and top-level MCP routes, over the owner socket, and the websocket; `mcp-server.test.ts`'s
+manager stub gains `waitForAgentClose` (marked), and upstream's prefix case there reads the target
+before its agent-scoped archive (marked).
 
 Retire when upstream guards agent-scoped archives against live work with these rules and these
 tests pass without the patch.

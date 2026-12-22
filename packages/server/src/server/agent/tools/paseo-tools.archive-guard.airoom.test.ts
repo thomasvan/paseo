@@ -8,10 +8,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
+import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createTestPaseoDaemon } from "../../test-utils/paseo-daemon.js";
 import { DaemonClient } from "../../test-utils/daemon-client.js";
-import { readLocalCredential } from "../../local-credential.js";
+import { ownerRequest } from "../../test-utils/owner-request.js";
 import { createTestAgentClients } from "../../test-utils/fake-agent-client.js";
 import { AgentManager } from "../agent-manager.js";
 import { sendPreparedPromptToAgent } from "../agent-prompt.js";
@@ -199,6 +200,7 @@ async function createHarness() {
       agentManager: manager,
       agentStorage: storage,
       providerSnapshotManager: {} as ProviderSnapshotManager,
+      projectConfigStore: createTestProjectConfigStore(),
       callerAgentId,
       agentMessages: () => delivery,
       paseoHome: join(root, "paseo-home"),
@@ -217,6 +219,7 @@ async function createHarness() {
       workspaceGitService: {
         getSnapshot: async () => null,
         invalidateWorktrees: () => undefined,
+        scheduleRefreshForCwd: () => undefined,
       } as unknown as PaseoToolHostDependencies["workspaceGitService"],
       logger,
     });
@@ -851,14 +854,13 @@ describe("unguarded archives", () => {
     const cwd = await tempDir("archive-guard-daemon-");
     const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
     const mcp = async (callerAgentId?: string) => {
-      const url = new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`);
+      const url = new URL(`http://127.0.0.1:${daemon.port}/_internal/mcp/agents`);
       if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
       const session = new Client({ name: "archive-guard-test", version: "1.0.0" });
-      // `/mcp/agents` takes a bearer; the local credential serves the caller the query names.
-      const token = readLocalCredential(daemon.paseoHome);
+      // The owner socket serves the caller the query names.
       await session.connect(
         new StreamableHTTPClientTransport(url, {
-          requestInit: { headers: { Authorization: `Bearer ${token!}` } },
+          requestInit: ownerRequest(daemon.ownerEndpoint!),
         }),
       );
       return session;
