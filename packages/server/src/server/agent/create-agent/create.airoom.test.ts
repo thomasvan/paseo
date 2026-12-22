@@ -4,7 +4,10 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createAgentCommand } from "./create.js";
 import type { ManagedAgent } from "../agent-manager.js";
-import { createAgentSubscriptions, createMemoryAgentSubscriptionStore } from "../agent-subscriptions/index.js";
+import {
+  createAgentSubscriptions,
+  createMemoryAgentSubscriptionStore,
+} from "../agent-subscriptions/index.js";
 
 const mocks = vi.hoisted(() => ({
   steps: [] as string[],
@@ -40,11 +43,15 @@ function agent(id: string): ManagedAgent {
 function recordingAgentSubscriptions() {
   const subscriptions = createAgentSubscriptions({
     store: createMemoryAgentSubscriptionStore(),
-    messages: () => { throw new Error("No delivery before start"); },
+    messages: () => {
+      throw new Error("No delivery before start");
+    },
     callerIsActive: async () => true,
     serverId: "test-server",
     logger: createTestLogger(),
-    open: async () => { throw new Error("No observation before start"); },
+    open: async () => {
+      throw new Error("No observation before start");
+    },
     hasLocalRootWork: () => false,
     wasTurnTriggeredOnlyByNotificationFrom: () => false,
     getLocalTargetInfo: async () => null,

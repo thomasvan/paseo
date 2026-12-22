@@ -9786,7 +9786,6 @@ describe("an agent's slash command to a closed agent", () => {
         {
           agentId: child.id,
           prompt: "/compact keep the plan",
-          notifyOnFinish: false,
           activeTurnBehavior: "interrupt",
         },
         false,

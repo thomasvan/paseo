@@ -3106,7 +3106,6 @@ test.each([undefined, "interrupt", "steer"] as const)(
         serverId: remoteId,
         agentId: child.id,
         prompt: "Start the new task",
-        notifyOnFinish: false,
         ...(behavior ? { activeTurnBehavior: behavior } : {}),
       },
     });
