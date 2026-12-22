@@ -694,7 +694,9 @@ git merge "$UPSTREAM_OID"     # the pinned OID, not the ref
 # --ignore-scripts keeps a just-merged upstream from running install scripts, but
 # the repo's own postinstall applies the dependency patches under patches/, which
 # the app typechecks against; run it through npm so node_modules/.bin is on PATH.
-npm ci --ignore-scripts
+# npm 12 refuses remote tarballs by default; --allow-remote admits what the lockfile pins by
+# hash, so read the lockfile's `resolved` URLs outside registry.npmjs.org first (zod-aot is one).
+npm ci --ignore-scripts --allow-remote=all
 npm run postinstall
 
 # Build before typechecking: with scripts skipped, every cross-package declaration
