@@ -1,14 +1,10 @@
-// Fork guard of upstream behaviour (see PATCHES.md, Where the tests live): the
-// create path registers its finish subscription before the first prompt is
-// dispatched, holds it pending, and settles it by that prompt's outcome. No
-// upstream test guards this order. Lives in its own file so create.test.ts stays
-// upstream's and never conflicts on merge.
+// Fork guard: durable subscription registration precedes the first prompt.
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createAgentCommand } from "./create.js";
 import type { ManagedAgent } from "../agent-manager.js";
-import type { FinishSubscriptions } from "../finish-subscriptions/index.js";
+import { createAgentSubscriptions, createMemoryAgentSubscriptionStore } from "../agent-subscriptions/index.js";
 
 const mocks = vi.hoisted(() => ({
   steps: [] as string[],
@@ -41,25 +37,37 @@ function agent(id: string): ManagedAgent {
   } as unknown as ManagedAgent;
 }
 
-// Each call records itself in `steps`: the registration, then the prompt's
-// dispatch, then the registration's settlement.
-function recordingFinishSubscriptions(): FinishSubscriptions {
-  return {
-    start: async () => {},
-    hasPendingForCaller: () => false,
-    close: async () => {},
-    register: async (_input, pendingDispatch) => {
-      mocks.steps.push(pendingDispatch ? "register pending" : "register");
-      return {
-        accept: () => {
-          mocks.steps.push("accept");
-        },
-        reject: async () => {
-          mocks.steps.push("reject");
-        },
-      };
-    },
+function recordingAgentSubscriptions() {
+  const subscriptions = createAgentSubscriptions({
+    store: createMemoryAgentSubscriptionStore(),
+    messages: () => { throw new Error("No delivery before start"); },
+    callerIsActive: async () => true,
+    serverId: "test-server",
+    logger: createTestLogger(),
+    open: async () => { throw new Error("No observation before start"); },
+    hasLocalRootWork: () => false,
+    wasTurnTriggeredOnlyByNotificationFrom: () => false,
+    getLocalTargetInfo: async () => null,
+  });
+  const subscribe = subscriptions.subscribe.bind(subscriptions);
+  subscriptions.subscribe = async (input) => {
+    expect(input).toMatchObject({
+      subscriberAgentId: "caller-agent",
+      targetAgentId: "child-agent",
+      boundToParent: false,
+      initiallyActive: true,
+      awaitingInitialRun: true,
+    });
+    const result = await subscribe(input);
+    mocks.steps.push("subscribe");
+    return result;
   };
+  const unsubscribe = subscriptions.unsubscribe.bind(subscriptions);
+  subscriptions.unsubscribe = async (input) => {
+    mocks.steps.push("unsubscribe");
+    return unsubscribe(input);
+  };
+  return subscriptions;
 }
 
 async function createChild(options: { detached: boolean }): Promise<void> {
@@ -67,7 +75,7 @@ async function createChild(options: { detached: boolean }): Promise<void> {
   const child = agent("child-agent");
 
   const dependencies: Parameters<typeof createAgentCommand>[0] = {
-    finishSubscriptions: recordingFinishSubscriptions(),
+    agentSubscriptions: recordingAgentSubscriptions(),
     agentManager: {
       createAgent: vi.fn(async () => child),
       getAgent: vi.fn((agentId: string) => (agentId === "caller-agent" ? caller : child)),
@@ -87,25 +95,25 @@ async function createChild(options: { detached: boolean }): Promise<void> {
     title: "child",
     initialPrompt: "go",
     background: true,
-    notifyOnFinish: true,
+    subscribe: true,
     callerAgentId: "caller-agent",
     detached: options.detached,
     promptFailure: "throw",
   });
 }
 
-test("a detached child's subscription is registered before its first prompt and rejected when that prompt fails", async () => {
+test("a detached child's subscription is registered before its first prompt and removed when that prompt fails", async () => {
   mocks.initialPromptError = new Error("provider refused the first prompt");
 
   await expect(createChild({ detached: true })).rejects.toThrow(
     "provider refused the first prompt",
   );
 
-  expect(mocks.steps).toEqual(["register pending", "dispatch", "reject"]);
+  expect(mocks.steps).toEqual(["subscribe", "dispatch", "unsubscribe"]);
 });
 
-test("a detached child's subscription is accepted only after its first prompt is dispatched", async () => {
+test("a detached child's subscription is registered before its first prompt is dispatched", async () => {
   await createChild({ detached: true });
 
-  expect(mocks.steps).toEqual(["register pending", "dispatch", "accept"]);
+  expect(mocks.steps).toEqual(["subscribe", "dispatch"]);
 });
