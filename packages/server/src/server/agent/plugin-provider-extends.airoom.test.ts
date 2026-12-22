@@ -345,13 +345,15 @@ describe("a custom provider extending a plugin provider", () => {
     );
   });
 
-  test("usage discovery reports a derivative under the plugin id with the derivative's own launch", () => {
+  test("usage discovery reports a derivative under the plugin id with the derivative's own launch", async () => {
     const plugin = fakePlugin("first");
     const subject = manager({ "plug-a": DERIVATIVES["plug-a"]! });
     try {
       subject.replacePluginProviders([plugin.registration]);
       subject.settlePluginProviders();
-      const usage = subject.listProviderEnvironments().filter((entry) => entry.label === "Plug A");
+      const usage = (await subject.listProviderEnvironments()).filter(
+        (entry) => entry.label === "Plug A",
+      );
       expect(usage).toHaveLength(1);
       expect(usage[0]!.provider).toBe("fake-plugin");
       expect(usage[0]!.launch).toEqual({ command: process.execPath, args: ["role-a"] });
