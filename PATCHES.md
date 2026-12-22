@@ -944,6 +944,13 @@ upstream_gate() {
       d1ceeb55b1e5334bcbb14550a395a3068e38fbbb) continue ;;
       ec1ff591c0d16fb11191b6d924c9d63f8a995945) continue ;;
       fb194e60e690ee8589c6c6fe316b362b5ae78307) continue ;;
+      # v0.22.3: #14294's backport (main 7e46759ae), #13973's (main 91f68fa49, docs and website
+      # only) and #14389's three (main 5bad6a684).
+      e16a813d4c1fd12a09479b5d5a9fa0579ffd0307) continue ;;
+      bce5d1d0bfd5dfe960b5cc2e7de38c58fb6331b7) continue ;;
+      33533e9c630607a69cb032cca8e75fc890ab76e4) continue ;;
+      2556f4efade5420ff9ea73cdbfd7c24df074bf29) continue ;;
+      7f600b5b30fed843cf1f2f5666a920b4eaf47c4b) continue ;;
     esac
     while IFS= read -r -d '' path; do
       case "$path" in
@@ -996,6 +1003,19 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/210052.txt) ;;
         fastlane/metadata/android/en-US/changelogs/210053.txt) ;;
         fastlane/metadata/android/en-US/changelogs/210054.txt) ;;
+        # Added for v0.22.3: the Android changelogs of the 0.22.1, 0.22.2 and 0.22.3 cuts.
+        fastlane/metadata/android/en-US/changelogs/220011.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220012.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220013.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220014.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220021.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220022.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220023.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220024.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220031.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220032.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220033.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/220034.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;

@@ -66,6 +66,8 @@ export type { AgentProviderDefinition };
 export { AGENT_PROVIDER_DEFINITIONS, getAgentProviderDefinition };
 
 export interface ProviderDefinition extends AgentProviderDefinition {
+  /** Allows ownership checks even when the profile has no active client. */
+  nativeSessionStoreKey?: AgentClient["nativeSessionStoreKey"];
   /** Effective inputs after overrides and inheritance; plugin registrations are owned separately. */
   // AIROOM-PATCH(plugin-provider-extends): the registration factory is not a configuration input.
   configuration: Omit<
@@ -467,7 +469,11 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
-    subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
+    subscribe: (callback, options) =>
+      inner.subscribe(
+        (event, delivery) => callback(mapStreamEvent(provider, event), delivery),
+        options,
+      ),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
         yield mapStreamEvent(provider, event);
@@ -778,6 +784,7 @@ function createRegistryEntry(
   } = resolved;
   return {
     ...resolved.definition,
+    nativeSessionStoreKey: modelClient.nativeSessionStoreKey,
     catalogRefresh:
       resolved.definition.catalogRefresh ?? modelClient.catalogRefresh ?? "background",
     configuration,
