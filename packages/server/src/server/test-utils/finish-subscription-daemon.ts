@@ -35,7 +35,6 @@ process.send({
   port: daemon.port,
   paseoHome: daemon.paseoHome,
   cwd: daemon.workDir,
-  // Fork: upstream's fixture lacks it, and the agent MCP route answers Unauthorized without it.
   ownerEndpoint: daemon.ownerEndpoint,
 });
 process.on("message", (message) => {

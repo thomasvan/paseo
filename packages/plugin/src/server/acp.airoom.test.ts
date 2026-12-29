@@ -73,7 +73,7 @@ it("preserves the startup timeout", async () => {
     100,
   );
   await expect(provider.connect({ versions: [1], capabilities: [] })).rejects.toThrow(
-    "ACP provider refusing did not initialize",
+    /^ACP provider refusing did not initialize$/,
   );
 });
 it("reports a live child's initialize error promptly, with its message and stderr and no status", async () => {

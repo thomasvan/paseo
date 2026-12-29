@@ -66,8 +66,7 @@ function recordingAgentSubscriptions() {
       subscriberAgentId: "caller-agent",
       targetAgentId: "child-agent",
       boundToParent: false,
-      initiallyActive: true,
-      awaitingInitialRun: true,
+      initialState: { kind: "starting" },
     });
     const result = await subscribe(input);
     mocks.steps.push("subscribe");

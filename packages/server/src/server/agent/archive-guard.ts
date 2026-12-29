@@ -1,4 +1,6 @@
 // AIROOM-PATCH(archive-guard)
+import type { DaemonCaller } from "../authorization/index.js";
+
 /**
  * An agent's archive of another agent, or of a workspace, refuses on live work it would lose.
  * Only an agent-scoped tool call is guarded; the app, the CLI and the daemon archive as before.
@@ -7,6 +9,8 @@
 /** What the guarded archive of one agent reads beyond the agent manager. */
 export interface AgentArchiveGuard {
   callerAgentId: string;
+  /** The account behind the calling agent, passed on to the lifecycle hooks. */
+  caller?: DaemonCaller;
   /** Queued messages that will be delivered without a new prompt; a held queue does not count. */
   hasQueuedMessage: (agentId: string) => boolean;
 }

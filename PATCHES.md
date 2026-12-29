@@ -30,29 +30,24 @@ file once.
 - `agent-send-interrupt`: `addSendOptions` in `cli/src/commands/agent/send.ts` (the `--behavior`
   help text); in `tools/paseo-tools.ts`, `createToolCatalog`'s `send_agent_prompt` behavior text (the
   `activeTurnBehavior` description, "Default "interrupt": …") and tool summary ("Send a message to
-  another agent. The response returns at once. …"); the changed rows of the `it` "$behavior from
+  another agent. …"); the changed rows of the `it` "$behavior from
   agent-scoped=$agentScoped to a working agent (steering: $steering) is $outcome" in the describe
   "send_agent_prompt MCP tool" of `mcp-server.test.ts`.
 - `provider-system-prompt-file`: `AcpRuntime.open` in `plugin/src/server/acp-internal/connection.ts`
-  (its `readProviderSystemPrompt` read and the `systemPrompt` it passes); the `config` line of
-  `ProviderRuntime.openSession` in `plugin-provider.ts`; the opening conditions of
-  `toRuntimeSettings` and `mergeRuntimeSettings` in `provider-registry.ts`; and the generated
+  (its `readProviderSystemPrompt` read and the `systemPrompt` it passes); the opening condition of
+  `toRuntimeSettings` in `provider-registry.ts`; and the generated
   `website/public/schemas/paseo.config.v1.json`, whose JSON cannot carry a marker.
-- `interrupted-turn-tasks`: in `providers/claude/agent.ts`, `INTERRUPTED_TURN_TASK_STOP_TIMEOUT_MS`,
-  `ClaudeAgentSession.startedCommandUuidsBeforeInit` and
-  `ClaudeAgentSession.unboundShellTaskInterrupt` (the marker sits above the property before them).
+- `interrupted-turn-tasks`: in `providers/claude/agent.ts`, `INTERRUPTED_TURN_TASK_STOP_TIMEOUT_MS`
+  (the marker sits above the constant before it).
 - Test-only: the imports a marked test needs, in `mcp-server.test.ts` (from
   `./providers/pi/agent.js` and `./providers/pi/test-utils/fake-pi.js`) and in
-  `providers/codex-app-server-agent.test.ts` (from `../../test-utils/agent-messages.js`,
-  `node:crypto` and `node:fs/promises`); the
+  `providers/codex-app-server-agent.test.ts` (from `../../test-utils/agent-messages.js`); the
   fork guards of _Where the tests live_: the test "refuses a manual run while a scheduled claim is in flight" in
   the describe "ScheduleService" of `schedule/service.test.ts`; in `mcp-server.test.ts`, the `it`
   "excludes an archived agent that is also live from list_agents" in the describe "agent snapshot
   MCP serialization", and the describe "an agent's slash command to a closed agent" with its `it`
   "runs out of band after the agent loads, and starts no turn"; and the fork-only
-  `create-agent/create.airoom.test.ts`; and the `ownerEndpoint` that
-  `test-utils/finish-subscription-daemon.ts` sends, which upstream's fixture lacks and the restart
-  suite needs.
+  `create-agent/create.airoom.test.ts`.
 
 Test rows a patch adds to an upstream suite are named in its section, and fork-only test files
 open with a header in either form, as above. When a hunk conflicts, re-apply the patch's intent
@@ -62,27 +57,24 @@ the markers.
 
 ## Current upstream sync
 
-`airoom/patches` carries upstream tag `v0.22.3` (commit
-`065d94f59e1d684b2290a5cd95860081164ada4e`, tag object `ce3f1796f808742e15e9a1b8764c5fa937116d91`),
-merged by its OID into the fork head `36e5c17ab5e0e4c13618ca2aa9336a986798e79d`. The tag leaves
-`upstream/main` at `44bcf4a54d5b5dde7cc9f1d8eac9e575806788eb`, and the gate under _Sync procedure_
-admits it by the release-tag path: every `+` commit is release metadata except five backports, which
-its exception list names. Read against `main`:
+`airoom/patches` carries upstream tag `v0.23.0` (commit
+`fc41231441ead66050e0158499a823b1e9ffa8d0`, tag object `1860e9121076d2a449c457ff2d3f06e0e5107315`),
+merged by its OID into the fork head `e0a17cab4a11cab30dcd34706594ee096ce0f63d`. The tag leaves
+`upstream/main` at `3b6a66f020a39395a24dbbf649ca37de3aab5c7c`, and the gate under _Sync procedure_
+admits it by the release-tag path: its eight `+` commits are release metadata, with no backport.
 
-- #14294 (`e16a813d4`) is the same change as `main`'s `7e46759ae`.
-- #13973 (`bce5d1d0b`) differs from `91f68fa49` only in documentation, the website's docs navigation
-  and its test.
-- #14389 (`33533e9c6`, `2556f4efa`, `7f600b5b3`) together make the same source, test and
-  manifest changes as `5bad6a684` and lock the same Claude SDK; the rest of the lockfile and the
-  Nix hash differ.
+Upstream does the work of four retired patches, and the fork carries none of them: `wakeup-each` and
+`detached-arg` (durable subscriptions, #13335), `codex-foreground-release` (a start stays on the
+client it connected to, #14545) and `plugin-provider-extends` (a custom provider extends any
+registered provider, #13153). Upstream answers a base it cannot use its own way: a custom provider
+whose base is missing, is itself or is another custom provider stays listed and fails with
+`Custom provider '<id>' extends unknown provider '<base>'`, and a plugin that sets
+`requiresConfiguration` is a base only when it has an entry of its own.
 
-Upstream's durable subscriptions (#13335) do the work of two retired patches, `wakeup-each` and
-`detached-arg`, and the fork carries neither.
+The next sync's `PREVIOUS_TARGET` is `fc41231441ead66050e0158499a823b1e9ffa8d0`.
 
-The next sync's `PREVIOUS_TARGET` is `065d94f59e1d684b2290a5cd95860081164ada4e`.
-
-`git merge-tree --merge-base=<PREVIOUS_TARGET>` shows only the patches' conflicts: 12 here, against
-72 with git's own base, which predates the previous target's release branch.
+`git merge-tree --merge-base=<PREVIOUS_TARGET>` shows only the patches' conflicts: 17 here, against
+135 with git's own base, which predates the previous target's release branch.
 
 The fork does not edit `public-docs/`, which no seat reads; it describes stock Paseo.
 
@@ -103,18 +95,16 @@ for a compaction.
 
 ## The patches
 
-| Patch                                                         | What it fixes                                                                                  | Upstream                                                                                                                                     |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`codex-foreground-release`](#codex-foreground-release)       | a turn started on a Codex reconnect that then fails ends, instead of holding the agent running | fork only; not offered upstream                                                                                                              |
-| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                            | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                       |
-| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                  | issue [#7521](https://github.com/getpaseo/paseo/issues/7521), open; PR [#7524](https://github.com/getpaseo/paseo/pull/7524), closed unmerged |
-| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost  | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                         |
-| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                               | fork only; not offered upstream                                                                                                              |
-| [`plugin-provider-extends`](#plugin-provider-extends)         | a custom provider can extend a plugin provider                                                 | fork only; not offered upstream                                                                                                              |
-| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                   | fork only; not offered upstream                                                                                                              |
-| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                        | fork only; not offered upstream                                                                                                              |
+| Patch                                                         | What it fixes                                                                                 | Upstream                                                                                                                                     |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                       |
+| [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                 | issue [#7521](https://github.com/getpaseo/paseo/issues/7521), open; PR [#7524](https://github.com/getpaseo/paseo/pull/7524), closed unmerged |
+| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                         |
+| [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                              |
+| [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                              |
+| [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                              |
 
-Eight patches; _Sync procedure_ holds the marker manifest.
+Six patches; _Sync procedure_ holds the marker manifest.
 
 ## Where the tests live
 
@@ -141,28 +131,16 @@ guards. Each leaves when upstream adds an equivalent.
   `listActive`.
 - `mcp-server.test.ts`, `an agent's slash command to a closed agent runs out of band after the
 agent loads, and starts no turn`: an urgent command to a closed agent that is not archived
-  loads it and runs out of band; #10611's rows send to archived agents only.
+  loads it and runs out of band; #10611's rows send to archived agents only. Delivery's offer and
+  the dispatch itself each do this, so the guard fails only when both are gone.
 
 Upstream CI does not run `daemon-restart-resume.e2e.test.ts` or the `workspace-archive*` end-to-end
 suites (the server's `test:integration` list does not name them), so a sync runs them by hand. A
 sync also runs two that list does name: `connected-hosts/hosts.e2e.test.ts`, which carries fork
-rows, and `agent-mcp.e2e.test.ts`, whose offline cases guard the agent MCP route.
-
-## codex-foreground-release
-
-- **What:** `disposeClient()` in `providers/codex-app-server-agent.ts` ends the foreground turn it
-  finds: it emits `turn_failed` and clears the slot through upstream's `clearForegroundTurn()`.
-- **Why:** only a failed reconnect disposes a client while a turn holds the slot. A start that passed
-  `connect()` and is still writing its prompt's image when the process dies goes on to the client
-  another caller, such as the app's command list, is reconnecting. Codex can accept its `turn/start`
-  before that connect fails on a later step. Without the patch that turn never ends: the agent stays
-  `running` and every prompt is refused until two Stops. Every other end of a process or a client
-  clears the slot first, and `interrupt()` returns only once the slot is clear, so the manager's
-  forced cancel leaves none held.
-- **Retire when:** upstream's `disposeClient()` ends the turn it finds, or no start can reach a client
-  whose connect is unfinished.
-- **Tests:** `codex-app-server-agent.test.ts`, `fails the turn a start put on a reconnect that then
-fails, and takes the next prompt`, through `AgentManager`.
+rows, and `agent-mcp.e2e.test.ts`, whose offline cases guard the agent MCP route. One row of the
+second fails on stock v0.23.0 too, and upstream CI's name filter leaves it out: `persisted
+archivedQueueIds prevents stale idle …` recreates `paseo.db`, and the daemon refuses to start
+because the workspace registry was already moved into the one that is gone.
 
 ## agent-send-interrupt
 
@@ -200,8 +178,9 @@ fails, and takes the next prompt`, through `AgentManager`.
 - **What a sender sees:** an unflagged send to a running agent replaces its turn at once, after
   any messages the sender queued before it, in the same prompt. `queue` waits for the turn to
   end; `steer` joins a turn whose provider can take it and otherwise waits for it to end, and a steer
-  the provider has not read is lost if the turn ends first. The receipt reports admission; the
-  recipient's later output is what shows it acted.
+  the provider has not read is lost if the turn ends first. The receipt's `disposition` and
+  `guidance` report what the first dispatch did (`turn_started`, `out_of_band`, `queued` and the
+  like); the recipient's later output is what shows it acted.
 - **Known limits:** an upstream `paseo` CLI on a seat's `PATH` does not interrupt: a v0.17.2 or
   later CLI sends no field, which the daemon reads as `steer`, and an older one sends `steer`,
   which the daemon reads as `queue`. An
@@ -213,7 +192,7 @@ fails, and takes the next prompt`, through `AgentManager`.
   v0.17.3, issue [#10598](https://github.com/getpaseo/paseo/issues/10598)) acknowledges an
   urgent send to an archived agent and never starts its turn.
 - **Tests:** the agent-scoped rows of upstream's `send_agent_prompt` behaviour matrix in
-  `mcp-server.test.ts` (the two omitted rows expect an applied interrupt and a new turn); the
+  `mcp-server.test.ts` (the two omitted rows expect an applied interrupt that replaced the turn); the
   same file's idle-guidance row, which asks for upstream's `steer` by name (its queued-dispatch
   acknowledgement fixture asks for `queue` itself since #11915); the remote table in
   `host-operations/index.airoom.test.ts` (omitted, each explicit value, the source identities,
@@ -229,8 +208,7 @@ agent starts its turn`.
   RPC omission takes the daemon's `steer`. The two queue rows of `daemon-restart-resume.e2e.test.ts` (`a queued
   agent message survives a restart and runs before its finish notice` and `Stop holds the queue
   and its finish notice across a restart until the next prompt`) ask for `queue` explicitly.
-- **Texts:** `skills/paseo/SKILL.md`, `docs/agent-lifecycle.md` and `docs/glossary.md` state the
-  fork's default.
+- **Texts:** `skills/paseo/SKILL.md` and `docs/agent-lifecycle.md` state the fork's default.
 
 ## interrupted-turn-tasks
 
@@ -240,24 +218,21 @@ agent starts its turn`.
 - **Why:** upstream passes `perTaskStopAffordance: true` so an interrupt spares background
   subagents, and the interrupted turn's `run_in_background` commands are spared with them.
 - **Attribution:** `task_started` carries a `task_id` and `task_type: local_bash` for every
-  Bash call. The provider keeps one record per Claude turn: the turn's `system/init` opens it
-  and its `result` lets it go; a `task_notification` removes an ended task. A task the
-  interrupted turn announces after the stops were sent is stopped as it arrives. A command a
-  subagent ran belongs to the subagent.
-- **An interrupt sent between turns:** Claude can open the turn for a prompt it had already
-  dequeued after the interrupt was sent. The interrupt waits for the turn of the prompts it was
-  for, and the CLI's `command_lifecycle {command_uuid, state: started}` frame, which names the
-  prompt a turn takes, tells that turn from the next prompt's. A turn that took another
-  prompt, an interrupted prompt that ends, or a turn that closes first ends the wait. A turn
-  whose prompt is not named yet is taken only while no newer prompt is waiting. The prompts are
-  read from the keys of upstream's `unstartedMessages`, a map of prompts and steers, so a queued
-  steer counts as one.
-- **Bounds:** the stops are sent after `query.interrupt()` settles or times out, and nothing
+  Bash call, and upstream's `ClaudeMainSessionRuns` (`providers/claude/main-session-runs.ts`) says
+  whose work each frame of the main stream is. The provider keeps the open run's shell tasks; a
+  `task_notification` removes an ended one, and the run's end lets them go. The frames of a stopped
+  run hand its tasks to the interrupt that stopped it, so a run Claude opens only after the
+  interrupt, for a prompt it had already dequeued, and a task a stopped run announces after the
+  stops were sent are stopped too. A command a subagent ran belongs to the subagent.
+- **Bounds:** the stops are sent after `query.interrupt()` settles or 3 s pass, and nothing
   awaits them; each times out after 3 s. Each outcome is logged
   (`provider.claude.interrupt.task_stopped`, `provider.claude.interrupt.task_stop_failed`).
-- **Known limit:** a CLI that sends no `command_lifecycle` frame leaves the commands of a turn
-  that opens after the interrupt, while the next prompt waits, running. Archive and reload
-  close the Claude CLI, which ends every command of the session.
+  Upstream's own `interrupt()` waits up to 3 s for the stopped run to end.
+- **Known limits:** a CLI that sends no `command_lifecycle` frame (before 2.1.207) leaves the
+  commands of a turn that opens after the interrupt, while the next prompt waits, running, because
+  upstream gives that turn to the newest prompt. A run that ends by itself before the interrupt is
+  sent keeps its background commands. Archive and reload close the Claude CLI, which ends every
+  command of the session.
 - **Retire when:** Claude Code ends an interrupted turn's background commands while sparing
   background subagents, or upstream stops passing `perTaskStopAffordance`.
 - **Tests:** `providers/claude/agent.interrupted-turn-tasks.airoom.test.ts` drives a real
@@ -345,52 +320,6 @@ error. Coverage: `packages/plugin/src/server/acp.airoom.test.ts`, with the cap b
 Retire when upstream attaches startup stderr to initialization failures and these tests pass
 without the patch.
 
-## plugin-provider-extends
-
-A custom provider in `agents.providers` may `extends:` a registered plugin provider, such as
-`antigravity`, as it may a built-in. The derivative keeps its own id, label, command, env, models
-and enabled state; the plugin's registration serves it, so its turn handling, persistence and
-transformers are the plugin's. Upstream accepted only built-ins and `acp` as bases
-(`provider-config.ts`), and its registry built a derivative from a built-in factory, so a plugin
-could be configured only by overriding its own entry, one entry per plugin. The room needs two
-gated entries on Antigravity's turn handling, a Reader and a Worker.
-
-The schema accepts any provider-id-shaped base, and the registry decides the rest:
-
-- **Bases are direct.** A base is a built-in or a registered plugin. Self-reference and a base
-  that itself extends something are refused at registry construction, whatever the config
-  order (`assertDirectBases` in `provider-registry.ts`). A plugin that sets
-  `requiresConfiguration` and has no entry of its own stays unlisted, as upstream leaves it, but
-  still serves as a base: a derivative is its configuration (`unlistedBases`).
-- **A missing base waits.** The registry is first built before plugins register, so a derivative
-  whose base is not registered is left out, not refused. After `settlePluginProviders`, each
-  unresolved (derivative, base) pair logs `Provider extends no registered provider` once; the
-  pair rearms when it resolves or its config changes or goes. A removed or disabled plugin is a
-  missing base.
-- **Each derivative gets its own client.** `ResolvedProvider.createRegisteredClient` keeps the
-  plugin's uncaptured factory, and the derivative calls it with its merged runtime settings, so
-  it launches with its own command and env. The factory stays out of `configuration`, the
-  equality that decides whether a reload rebuilds a client.
-- **Replacement stages before it retires.** `PluginAgentClientRegistry.prepare` builds a
-  candidate without touching the installed runtimes; `replacePluginProviders` builds the
-  registry, the generation and the clients from it, and only then commits, which retires the
-  replaced runtimes. A rejected candidate is discarded and the installed registration keeps
-  serving. A derivative counts as changed when its base's registration changed, so it is
-  retired and rebuilt with the plugin; a provider whose own override extends something is not
-  backed by a same-id plugin it shadows.
-- **Usage stays the plugin's.** A derivative's usage environment reports the plugin id with the
-  derivative's own launch; `wrapSessionProvider` is unchanged, so built-in derivatives keep
-  their attribution too.
-
-Carry it through a sync by keeping those five rules. Coverage:
-`packages/server/src/server/agent/plugin-provider-extends.airoom.test.ts` drives the snapshot
-manager with a fake plugin; `persisted-config.test.ts` (an unregistered plugin base parses) and
-`provider-snapshot-manager.test.ts` (a self-reference stands in for the unknown base that no
-longer fails preparation) are adapted in place.
-
-Retire when upstream lets a custom provider extend a registered plugin with these rules and
-these tests pass without the patch.
-
 ## provider-system-prompt-file
 
 Plugin provider entries accept an absolute `systemPromptFile`. The ACP adapter
@@ -442,7 +371,8 @@ nothing. There is no bypass flag: `force` skips upstream's archive checks, never
 - **Subscribers** hear a guarded archive as they hear upstream's: it names the caller as the actor,
   who gets no notice of its own act, passes the state captured before the close, and holds the
   target's subscription events from the close to the end. The hold drops those events, so it begins
-  only once no refusal is left.
+  only once no refusal is left. A restart resume the target still waits for is dropped then, as
+  upstream's own archive drops it; it is not a refusal reason.
 - **The target** is the id `archive_agent` resolves from a prefix before the guard runs. Upstream's
   `waitingOn` count is not a refusal reason: the background work in it is named already, and an
   agent the target awaits outlives the archive.
@@ -585,6 +515,11 @@ upstream_gate() {
         fastlane/metadata/android/en-US/changelogs/220032.txt) ;;
         fastlane/metadata/android/en-US/changelogs/220033.txt) ;;
         fastlane/metadata/android/en-US/changelogs/220034.txt) ;;
+        # Added for v0.23.0: the four Android changelogs of the 0.23.0 cut.
+        fastlane/metadata/android/en-US/changelogs/230001.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/230002.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/230003.txt) ;;
+        fastlane/metadata/android/en-US/changelogs/230004.txt) ;;
         packages/react-native-enriched-markdown/package.json) ;;
         packages/app/package.json | packages/cli/package.json | packages/client/package.json) ;;
         packages/desktop/package.json | packages/expo-two-way-audio/package.json) ;;
@@ -605,10 +540,10 @@ upstream_gate "$(git rev-parse upstream/main)" "$UPSTREAM_OID" "${UPSTREAM_TAG:-
 BASE=$(git merge-base HEAD "$UPSTREAM_OID")
 
 # PREVIOUS_TARGET is the pinned target of the previous sync, named under "Current upstream
-# sync" (v0.22.3 for the next one). Set A diffs from it, not from BASE: a tag cut from another
+# sync" (v0.23.0 for the next one). Set A diffs from it, not from BASE: a tag cut from another
 # release branch than the last target makes BASE older than that target, and the diff then
 # carries the previous release branch's own commits, files no patch owns.
-PREVIOUS_TARGET=065d94f59e1d684b2290a5cd95860081164ada4e
+PREVIOUS_TARGET=fc41231441ead66050e0158499a823b1e9ffa8d0
 
 # Set A: the files the fork changed, which is exactly what the patches own.
 git diff --name-only "$PREVIOUS_TARGET" HEAD -- packages/ | sort > /tmp/set-a.txt
@@ -654,17 +589,15 @@ git grep -oh "AIROOM-PATCH([a-z-]*)" "$T" -- packages/ | sort | uniq -c | sort -
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
- 49 plugin-provider-extends
  41 archive-guard
- 16 provider-system-prompt-file
- 16 interrupted-turn-tasks
+ 17 provider-system-prompt-file
  14 compact-reserves-turn
- 10 agent-send-interrupt
+ 13 interrupted-turn-tasks
+ 11 agent-send-interrupt
   9 plugin-acp-startup-stderr
-  2 codex-foreground-release
 ```
 
-157 sites under 8 names.
+105 sites under 6 names.
 
 Then merge and verify:
 
@@ -730,7 +663,6 @@ vt src/server/agent/create-agent/create.test.ts
 vt src/server/agent/mcp-server.test.ts
 vt src/server/agent/agent-manager.test.ts
 vt src/server/agent/provider-registry-wrap.test.ts
-vt src/server/agent/plugin-provider-extends.airoom.test.ts
 vt src/server/agent/provider-snapshot-manager.test.ts
 vt src/server/agent/provider-registry.test.ts
 vt src/server/agent/plugin-provider.test.ts

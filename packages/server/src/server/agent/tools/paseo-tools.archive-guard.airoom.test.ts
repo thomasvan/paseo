@@ -23,7 +23,8 @@ import type {
   AgentSession,
   AgentStreamEvent,
 } from "../agent-sdk-types.js";
-import { AgentStorage, type StoredAgentRecord } from "../agent-storage.js";
+import type { StoredAgentRecord } from "../agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../../test-utils/agent-storage.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
@@ -488,10 +489,10 @@ describe("archive_agent from an agent", () => {
   test("a read records the head before the fetch, so a commit during the fetch counts", async () => {
     const h = await createHarness();
     const { target, read, archive } = await callerAndTarget(h);
-    const getTimeline = h.manager.getTimeline.bind(h.manager);
-    vi.spyOn(h.manager, "getTimeline").mockImplementationOnce(async (id) => {
+    const describeTimeline = h.manager.describeTimeline.bind(h.manager);
+    vi.spyOn(h.manager, "describeTimeline").mockImplementationOnce(async (id) => {
       await h.prompt(target.id, "during the read");
-      return getTimeline(id);
+      return describeTimeline(id);
     });
     await read();
 
@@ -521,6 +522,23 @@ describe("archive_agent from an agent", () => {
     // Subscriptions skip the actor, tell the others about an active target, and drop what the
     // close emits.
     expect(subscriptions).toEqual(["hold", `archived by ${caller.id}, active: true`, "release"]);
+  });
+
+  test("drops the restart resume the target still waits for", async () => {
+    const h = await createHarness();
+    const { target, read, archive } = await callerAndTarget(h);
+    await read();
+    const owed = new Set([target.id]);
+    h.manager.setPendingResumes({
+      hasPending: (id) => owed.has(id),
+      supersedePending: () => false,
+      cancelPending: (id) =>
+        owed.delete(id) ? { dropped: true, persisted: Promise.resolve() } : null,
+    });
+
+    await expect(archive()).resolves.toMatchObject({ structuredContent: { success: true } });
+    expect(await h.isArchived(target.id)).toBe(true);
+    expect(owed.size).toBe(0);
   });
 
   test("the check reads the target when its lane entry runs, not when the call arrives", async () => {

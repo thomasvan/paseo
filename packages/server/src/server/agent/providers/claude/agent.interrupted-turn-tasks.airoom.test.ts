@@ -234,10 +234,12 @@ test("stops exactly the interrupted turn's running shell tasks, foreground and b
   claude.emit({ ...shellTask("child-bash"), tool_use_id: "toolu_child-bash" });
   await claude.routed();
 
-  await harness.session.interrupt();
+  const interrupted = harness.session.interrupt();
 
   await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
   await vi.waitFor(() => expect(harness.stoppedTaskIds()).toHaveLength(2));
+  claude.emit(result("error_during_execution"));
+  await interrupted;
   expect(harness.stoppedTaskIds()).toEqual(["bg-a", "fg-a"]);
   expect(claude.query.interrupt.mock.invocationCallOrder[0]).toBeLessThan(
     claude.query.stopTask.mock.invocationCallOrder[0] ?? 0,
@@ -272,16 +274,17 @@ test("a failing or unanswered stop does not block or fail the interrupt or the n
     claude.emit(shellTask("bg-silent"));
     await claude.routed();
 
-    await harness.session.interrupt();
+    const interrupted = harness.session.interrupt();
+    await vi.waitFor(() => expect(harness.stoppedTaskIds()).toEqual(["bg-refused", "bg-silent"]));
+    claude.emit(result("error_during_execution"));
+    await interrupted;
 
-    expect(harness.stoppedTaskIds()).toEqual(["bg-refused", "bg-silent"]);
     // The interrupt returned while one stop was still unanswered.
     expect(harness.logs.filter((log) => log.msg === STOP_FAILED)).not.toContainEqual(
       expect.objectContaining({ taskId: "bg-silent" }),
     );
 
     await harness.startTurn("next");
-    claude.emit(result("error_during_execution"));
     claude.emit(init());
     claude.emit({
       type: "assistant",
@@ -315,7 +318,7 @@ test("tells that turn from the next prompt's by the prompt Claude says it starte
   const interrupted = await harness.startTurn("start a command");
   const claude = harness.claude();
 
-  await harness.session.interrupt();
+  const stopped = harness.session.interrupt();
   await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
   const next = await harness.startTurn("do this instead");
   claude.emit(init());
@@ -326,7 +329,10 @@ test("tells that turn from the next prompt's by the prompt Claude says it starte
   claude.emit(init());
   claude.emit(shellTask("bg-b"));
   await claude.routed();
+  // No stop goes out before Claude answers the interrupt.
+  expect(harness.stoppedTaskIds()).toEqual([]);
   interruptAnswered.resolve();
+  await stopped;
 
   await vi.waitFor(() => expect(harness.stoppedTaskIds()).toHaveLength(1));
   expect(harness.stoppedTaskIds()).toEqual(["bg-a"]);
@@ -340,13 +346,15 @@ test("reaches the turn of a prompt Claude had started but not yet opened a turn 
   claude.emit(lifecycle(interrupted, "started"));
   await claude.routed();
 
-  await harness.session.interrupt();
+  const stopped = harness.session.interrupt();
   await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
   await harness.startTurn("do this instead");
   claude.emit(init());
   claude.emit(shellTask("bg-a"));
+  claude.emit(result("error_during_execution"));
   await claude.routed();
   interruptAnswered.resolve();
+  await stopped;
 
   await vi.waitFor(() => expect(harness.stoppedTaskIds()).toHaveLength(1));
   expect(harness.stoppedTaskIds()).toEqual(["bg-a"]);
@@ -360,7 +368,7 @@ test("reaches a turn Claude opens for the interrupted prompt after the interrupt
   claude.emit(lifecycle(interrupted, "started"));
   await claude.routed();
 
-  await harness.session.interrupt();
+  const stopped = harness.session.interrupt();
   await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
   interruptAnswered.resolve();
   // Let the interrupt settle on the query before Claude opens the turn: its
@@ -369,7 +377,8 @@ test("reaches a turn Claude opens for the interrupted prompt after the interrupt
   await new Promise((resolve) => setImmediate(resolve));
   claude.emit(init());
   claude.emit(shellTask("bg-a"));
-  await claude.routed();
+  claude.emit(result("error_during_execution"));
+  await stopped;
 
   await vi.waitFor(() => expect(harness.stoppedTaskIds()).toHaveLength(1));
   expect(harness.stoppedTaskIds()).toEqual(["bg-a"]);
@@ -378,18 +387,20 @@ test("reaches a turn Claude opens for the interrupted prompt after the interrupt
 test("leaves the next turn's commands running when the interrupted prompt opened no turn", async () => {
   const interruptAnswered = deferred();
   const harness = await createHarness({ interrupt: () => interruptAnswered.promise });
-  await harness.startTurn("start a command");
+  const interrupted = await harness.startTurn("start a command");
   const claude = harness.claude();
 
-  await harness.session.interrupt();
+  const stopped = harness.session.interrupt();
   await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
   const next = await harness.startTurn("do this instead");
+  claude.emit(lifecycle(interrupted, "cancelled"));
   // The init is the next prompt's: Claude names the prompt only after it.
   claude.emit(init());
   claude.emit(lifecycle(next, "started"));
   claude.emit(shellTask("bg-b"));
   await claude.routed();
   interruptAnswered.resolve();
+  await stopped;
   // A task the next turn announces after the interrupt settled.
   claude.emit(shellTask("fg-b", false));
   claude.emit(result());
@@ -411,10 +422,10 @@ test.each([
     const interrupted = await harness.startTurn("start a command");
     const claude = harness.claude();
 
-    await harness.session.interrupt();
+    const stopped = harness.session.interrupt();
     await vi.waitFor(() => expect(claude.query.interrupt).toHaveBeenCalledTimes(1));
     claude.emit(frame(interrupted));
-    await claude.routed();
+    await stopped;
     // A background job finishing wakes Claude into a turn of its own.
     claude.emit(init());
     claude.emit(shellTask("bg-own"));
@@ -435,10 +446,11 @@ test("stops a task the interrupted turn announces after its stops were sent, and
   claude.emit(shellTask("bg-a"));
   await claude.routed();
 
-  await harness.session.interrupt();
+  const stopped = harness.session.interrupt();
   await vi.waitFor(() => expect(harness.stoppedTaskIds()).toEqual(["bg-a"]));
   claude.emit(shellTask("bg-late"));
   claude.emit(result("error_during_execution"));
+  await stopped;
   await harness.startTurn("next");
   claude.emit(init());
   claude.emit(shellTask("bg-next"));
