@@ -220,10 +220,11 @@ agent starts its turn`.
 - **Attribution:** `task_started` carries a `task_id` and `task_type: local_bash` for every
   Bash call, and upstream's `ClaudeMainSessionRuns` (`providers/claude/main-session-runs.ts`) says
   whose work each frame of the main stream is. The provider keeps the open run's shell tasks; a
-  `task_notification` removes an ended one, and the run's end lets them go. The frames of a stopped
-  run hand its tasks to the interrupt that stopped it, so a run Claude opens only after the
-  interrupt, for a prompt it had already dequeued, and a task a stopped run announces after the
-  stops were sent are stopped too. A command a subagent ran belongs to the subagent.
+  `task_notification` removes an ended one, and the run's end lets them go, while a prompt Claude
+  drops behind an open run does not. The frames of a stopped run hand its tasks to the interrupt
+  that stopped it, so a run Claude opens only after the interrupt, for a prompt it had already
+  dequeued, and a task a stopped run announces after the stops were sent are stopped too. A command
+  a subagent ran belongs to the subagent.
 - **Bounds:** the stops are sent after `query.interrupt()` settles or 3 s pass, and nothing
   awaits them; each times out after 3 s. Each outcome is logged
   (`provider.claude.interrupt.task_stopped`, `provider.claude.interrupt.task_stop_failed`).

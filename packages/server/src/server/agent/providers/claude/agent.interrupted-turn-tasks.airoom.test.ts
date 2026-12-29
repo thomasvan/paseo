@@ -461,3 +461,23 @@ test("stops a task the interrupted turn announces after its stops were sent, and
 
   expect(harness.stoppedTaskIds()).toEqual(["bg-a", "bg-late"]);
 });
+
+test("stops a running turn's tasks after Claude drops a prompt that waited behind it", async () => {
+  const harness = await createHarness();
+  await runCompletedTurn(harness, "first", "bg-earlier");
+  const claude = harness.claude();
+  // Claude starts a turn of its own, and the next prompt waits behind it.
+  claude.emit(init());
+  claude.emit(shellTask("bg-a"));
+  await claude.routed();
+  const dropped = await harness.startTurn("second");
+  claude.emit(lifecycle(dropped, "cancelled"));
+  await claude.routed();
+
+  const stopped = harness.session.interrupt();
+  await vi.waitFor(() => expect(harness.stoppedTaskIds()).toHaveLength(1));
+  claude.emit(result("error_during_execution"));
+  await stopped;
+
+  expect(harness.stoppedTaskIds()).toEqual(["bg-a"]);
+});

@@ -5774,7 +5774,8 @@ class ClaudeAgentSession implements AgentSession {
       this.shellTaskInterrupt?.taskIds.delete(message.task_id);
     }
     if (owner.kind === "none" || owner.kind === "dropped") {
-      this.runShellTasks.clear();
+      // A prompt Claude drops while it waits behind a run leaves that run open.
+      if (this.runs.owner.kind === "none") this.runShellTasks.clear();
       return;
     }
     if (
