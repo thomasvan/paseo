@@ -99,7 +99,7 @@ for a compaction.
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`agent-send-interrupt`](#agent-send-interrupt)               | an agent's unflagged send interrupts a running turn                                           | Discussion [#7526](https://github.com/getpaseo/paseo/discussions/7526)                                                                       |
 | [`interrupted-turn-tasks`](#interrupted-turn-tasks)           | an interrupted Claude turn's shell commands end, its background ones included                 | issue [#7521](https://github.com/getpaseo/paseo/issues/7521), open; PR [#7524](https://github.com/getpaseo/paseo/pull/7524), closed unmerged |
-| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), open                                                                         |
+| [`compact-reserves-turn`](#compact-reserves-turn)             | agent messages queued behind an urgent Codex `/compact` wait for the compaction, not get lost | issue [#11278](https://github.com/getpaseo/paseo/issues/11278), closed without this                                                          |
 | [`plugin-acp-startup-stderr`](#plugin-acp-startup-stderr)     | retain bounded child stderr on plugin ACP initialization failure                              | fork only; not offered upstream                                                                                                              |
 | [`provider-system-prompt-file`](#provider-system-prompt-file) | a plugin provider entry can name a file-backed system prompt                                  | fork only; not offered upstream                                                                                                              |
 | [`archive-guard`](#archive-guard)                             | an agent cannot archive another agent, or its workspace, over live work                       | fork only; not offered upstream                                                                                                              |
@@ -150,6 +150,7 @@ because the workspace registry was already moved into the one that is gone.
   running turn, or waits for it to end when the provider cannot steer. The
   patch fills `interrupt` for an omitted value at the three places an agent's send is decided,
   each with nullish fallback, so an explicit value passes through:
+
   - MCP `send_agent_prompt` on an agent-scoped server (`tools/paseo-tools.ts`): the agent
     enqueue passes `activeTurnBehavior ?? "interrupt"`, and the agent schema's text and the
     tool summary say so;
@@ -288,11 +289,11 @@ out-of-band Codex compaction`: the real Codex session against the fake app-serve
   compaction ends: it counts the compaction as a run from the command's acceptance, or retries a
   `turn/start` the compaction refused once the compaction ends. Holding the batch for the next
   prompt (#11424, v0.19.0) is not that. Issue
-  [#11278](https://github.com/getpaseo/paseo/issues/11278) asks for it; it is open, labelled p1
-  and needs-maintainer. The bot reproduced the loss on v0.18.1 and on `main` only when it delayed
-  Codex's turn notifications by 1.5 s; with normal timing on `main`, compaction finished and both
-  messages arrived. It leaves open how Paseo tracks an accepted compaction before Codex announces
-  its turn, and what Stop does in that interval.
+  [#11278](https://github.com/getpaseo/paseo/issues/11278) asked for it and is closed as completed,
+  because #11915 keeps the batch, which still waits for another prompt. The bot reproduced the loss
+  on v0.18.1 and on `main` only when it delayed Codex's turn notifications by 1.5 s; with normal
+  timing on `main`, compaction finished and both messages arrived. It leaves open how Paseo tracks
+  an accepted compaction before Codex announces its turn, and what Stop does in that interval.
 
 ## plugin-acp-startup-stderr
 
@@ -346,7 +347,9 @@ An agent's `archive_agent` and `archive_workspace` refuse to lose live work. The
 only to a catalog with a `callerAgentId`, MCP and native tools alike; the top-level catalog, the
 websocket requests (the app, `paseo archive`, `paseo workspace archive`) and the daemon's own
 archives are unguarded. A refusal is a tool error naming every reason that holds, and changes
-nothing. There is no bypass flag: `force` skips upstream's archive checks, never the guard.
+nothing, except that a commit the runtime close itself drains refuses after that close: the agent
+stays unarchived and loads again at its next prompt. There is no bypass flag: `force` skips
+upstream's archive checks, never the guard.
 
 - **`archive_agent`** (`AgentManager.archiveAgentGuarded`) refuses when the target is running a turn
   or initializing, has a pending permission, a queued message (`AgentMessageDelivery.hasPending`; a
