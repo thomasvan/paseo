@@ -411,6 +411,10 @@ function createConformanceDeps(options?: {
     updateAgentMetadata: async () => {},
     getActiveCaller: () => null,
     archiveAgentForClient: async () => ({ archivedAt: NOW_ISO }),
+    // AIROOM-PATCH(archive-guard): an agent's archive_agent and get_agent_activity call these three.
+    archiveAgentGuarded: async () => ({ archivedAt: NOW_ISO }),
+    readActivityRevision: async () => "none",
+    recordActivityRead: () => {},
     cancelAgentRun: async () => ({ status: "settled" }),
     closeAgent: async () => {},
     stopPendingResume: async () => {},
@@ -444,6 +448,10 @@ function createConformanceDeps(options?: {
     | "updateAgentMetadata"
     | "getActiveCaller"
     | "archiveAgentForClient"
+    // AIROOM-PATCH(archive-guard): see the three stand-ins above.
+    | "archiveAgentGuarded"
+    | "readActivityRevision"
+    | "recordActivityRead"
     | "cancelAgentRun"
     | "closeAgent"
     | "stopPendingResume"

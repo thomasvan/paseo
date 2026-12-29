@@ -150,7 +150,6 @@ because the workspace registry was already moved into the one that is gone.
   running turn, or waits for it to end when the provider cannot steer. The
   patch fills `interrupt` for an omitted value at the three places an agent's send is decided,
   each with nullish fallback, so an explicit value passes through:
-
   - MCP `send_agent_prompt` on an agent-scoped server (`tools/paseo-tools.ts`): the agent
     enqueue passes `activeTurnBehavior ?? "interrupt"`, and the agent schema's text and the
     tool summary say so;
@@ -396,9 +395,10 @@ upstream's archive checks, never the guard.
 Carry it through a sync by keeping those rules where upstream's archive, prompt-admission and
 create paths now live. Coverage: `agent/tools/paseo-tools.archive-guard.airoom.test.ts` drives a
 real `AgentManager` and storage through the tool catalog, and a test daemon through its agent
-and top-level MCP routes, over the owner socket, and the websocket; `mcp-server.test.ts`'s
+and top-level MCP routes, over the owner socket, and the websocket. `mcp-server.test.ts`'s
 manager stub gains `waitForAgentClose` (marked), and upstream's prefix case there reads the target
-before its agent-scoped archive (marked).
+before its agent-scoped archive (marked). The manager stub of
+`agent/tools/output-schema-conformance.test.ts` gains the guard's three calls (marked).
 
 Retire when upstream guards agent-scoped archives against live work with these rules and these
 tests pass without the patch.
@@ -594,7 +594,7 @@ git grep -oh "AIROOM-PATCH([a-z-]*)" "$T" -- packages/ | sort | uniq -c | sort -
 The marker manifest on this branch, which the gate must reproduce unless a patch changed:
 
 ```
- 41 archive-guard
+ 43 archive-guard
  17 provider-system-prompt-file
  14 compact-reserves-turn
  13 interrupted-turn-tasks
@@ -602,7 +602,7 @@ The marker manifest on this branch, which the gate must reproduce unless a patch
   9 plugin-acp-startup-stderr
 ```
 
-105 sites under 6 names.
+107 sites under 6 names.
 
 Then merge and verify:
 
@@ -666,6 +666,7 @@ vt src/server/agent/agent-subscriptions/agent-subscriptions.test.ts
 vt src/server/agent/agent-messages/delivery.test.ts
 vt src/server/agent/create-agent/create.test.ts
 vt src/server/agent/mcp-server.test.ts
+vt src/server/agent/tools/output-schema-conformance.test.ts
 vt src/server/agent/agent-manager.test.ts
 vt src/server/agent/provider-registry-wrap.test.ts
 vt src/server/agent/provider-snapshot-manager.test.ts
