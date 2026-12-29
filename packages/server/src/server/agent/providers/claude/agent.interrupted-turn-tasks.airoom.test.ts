@@ -481,3 +481,25 @@ test("stops a running turn's tasks after Claude drops a prompt that waited behin
 
   expect(harness.stoppedTaskIds()).toEqual(["bg-a"]);
 });
+
+test("forgets a running turn's tasks when Claude cancels that turn's own prompt", async () => {
+  const harness = await createHarness();
+  const cancelled = await harness.startTurn("start a command");
+  const claude = harness.claude();
+  claude.emit(lifecycle(cancelled, "started"));
+  claude.emit(init());
+  claude.emit(shellTask("bg-ended"));
+  // No result follows: the cancel is what ends this run.
+  claude.emit(lifecycle(cancelled, "cancelled"));
+  // Claude then starts a turn of its own.
+  claude.emit(init());
+  claude.emit(shellTask("bg-own"));
+  await claude.routed();
+
+  const stopped = harness.session.interrupt();
+  await vi.waitFor(() => expect(harness.stoppedTaskIds()).toContain("bg-own"));
+  claude.emit(result("error_during_execution"));
+  await stopped;
+
+  expect(harness.stoppedTaskIds()).toEqual(["bg-own"]);
+});
