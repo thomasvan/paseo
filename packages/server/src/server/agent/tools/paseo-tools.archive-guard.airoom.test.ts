@@ -324,6 +324,22 @@ describe("archive_agent from an agent", () => {
       },
     },
     {
+      case: "background work its provider does not describe",
+      reason: `it has background work: tail -f ${"x".repeat(109)}..., tail -f a.log, monitor`,
+      arrange: async (h: Harness, t: { id: string; session: GuardSession }) => {
+        t.session.push({
+          type: "background_work",
+          provider: "claude",
+          items: [
+            { id: "bg-1", kind: "shell", description: null, command: `tail -f ${"x".repeat(200)}` },
+            { id: "bg-2", kind: "shell", description: null, command: "tail -f\n  a.log" },
+            { id: "bg-3", kind: "monitor", description: null },
+          ],
+        });
+        await vi.waitFor(() => expect(h.manager.listAgentBackgroundWork(t.id)).toHaveLength(3));
+      },
+    },
+    {
       case: "a pending wakeup",
       reason:
         "it has a pending wakeup that has not run (an admitted steer, a task notification or a scheduled wakeup): prompt it once to take a steer or notification, or have it delete a scheduled wakeup",

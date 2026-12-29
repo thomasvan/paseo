@@ -350,8 +350,9 @@ nothing. There is no bypass flag: `force` skips upstream's archive checks, never
 
 - **`archive_agent`** (`AgentManager.archiveAgentGuarded`) refuses when the target is running a turn
   or initializing, has a pending permission, a queued message (`AgentMessageDelivery.hasPending`; a
-  `held` inbox does not count), provider background work other than the daemon's own items, a
-  pending wakeup with no such work (`hasPendingWakeup`: a queued steer, an undelivered task
+  `held` inbox does not count), provider background work other than the daemon's own items (each
+  named by its description, else by its command on one line and cut at 120 characters, else by its
+  kind), a pending wakeup with no such work (`hasPendingWakeup`: a queued steer, an undelivered task
   notification, a one-shot wakeup), a running provider subagent, or an unarchived non-internal child
   in any workspace; or when its activity revision is not the one the caller's last
   `get_agent_activity` of it recorded. The revision is the timeline head `epoch:seq:retirementCount`

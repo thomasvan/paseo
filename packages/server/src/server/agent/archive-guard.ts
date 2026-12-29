@@ -1,5 +1,6 @@
 // AIROOM-PATCH(archive-guard)
 import type { DaemonCaller } from "../authorization/index.js";
+import type { AgentBackgroundWorkInput } from "./background-work/index.js";
 
 /**
  * An agent's archive of another agent, or of a workspace, refuses on live work it would lose.
@@ -28,6 +29,20 @@ export function formatActivityRevision(
 /** One caller's read of one target. */
 export function activityReadKey(callerAgentId: string, agentId: string): string {
   return `${callerAgentId}\u0000${agentId}`;
+}
+
+const COMMAND_NAME_MAX_CHARS = 120;
+
+/**
+ * What a refusal calls one piece of background work: its description, else its command on one
+ * line and cut to length (Codex describes no shell), else its kind.
+ */
+export function nameBackgroundWork(item: AgentBackgroundWorkInput): string {
+  if (item.description) return item.description;
+  const command = item.command?.replace(/\s+/g, " ").trim();
+  if (!command) return item.kind;
+  if (command.length <= COMMAND_NAME_MAX_CHARS) return command;
+  return `${command.slice(0, COMMAND_NAME_MAX_CHARS - 3)}...`;
 }
 
 export class AgentArchiveRefusedError extends Error {

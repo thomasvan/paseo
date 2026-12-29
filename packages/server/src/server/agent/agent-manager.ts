@@ -229,6 +229,7 @@ import {
   WorkspaceAdmissionRefusedError,
   activityReadKey,
   formatActivityRevision,
+  nameBackgroundWork,
   type AgentArchiveGuard,
 } from "./archive-guard.js";
 
@@ -4706,7 +4707,7 @@ export class AgentManager {
       .list(agentId)
       .filter((item) => !isDaemonBackgroundWorkItem(item));
     if (work.length > 0) {
-      reasons.push(`it has background work: ${work.map((item) => item.description).join(", ")}`);
+      reasons.push(`it has background work: ${work.map(nameBackgroundWork).join(", ")}`);
     } else if (this.hasPendingWakeup(agentId)) {
       // A queued steer, an undelivered task notification or a one-shot wakeup; a live task also
       // reads as background work above, so it is named once.
